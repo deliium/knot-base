@@ -1,0 +1,81 @@
+[build-system]
+requires = ["setuptools>=84.2.1", "wheel>=0.48.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "knot-base"
+version = "0.1.0"
+description = "Local-first, human-guided knowledge compiler for Obsidian-native Markdown"
+requires-python = ">=3.12"
+license = "CC0-1.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Knot Base contributors" }]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Typing :: Typed",
+]
+dependencies = []
+
+[project.optional-dependencies]
+# Pinned development tools; the offline wheelhouse and license ledger are the
+# authoritative admission record. These extras are not runtime dependencies.
+dev = [
+  "build==1.6.1",
+  "hypothesis==6.170.28",
+  "mypy==2.4.1",
+  "pytest==9.2.0",
+  "ruff==0.17.6",
+  "setuptools==84.2.1",
+  "slipcover==1.1.0",
+  "wheel==0.48.0",
+]
+
+[project.scripts]
+kb = "knot_base.cli:main"
+
+[project.urls]
+Documentation = "https://github.com/knot-base/knot-base"
+Source = "https://github.com/knot-base/knot-base"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+knot_base = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+  "slow: tests that build or install a wheel",
+  "network: tests that require the network (must remain empty)",
+]
+filterwarnings = ["error"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests", "tools"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "PTH", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src/knot_base", "tests/fakes.py"]
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = ["slipcover.*"]
+ignore_missing_imports = true

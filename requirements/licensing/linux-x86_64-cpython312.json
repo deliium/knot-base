@@ -1,0 +1,627 @@
+{
+  "artifacts": [
+    {
+      "bundled": [
+        {
+          "evidence": "ast_serialize-0.13.1.dist-info/licenses/crates/LICENSE",
+          "name": "ast_serialize-crates",
+          "spdx": "MIT",
+          "version": "0.13.1"
+        }
+      ],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "ast_serialize-0.13.1-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "license_url": "https://github.com/mypyc/ast_serialize/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/ast_serialize/0.13.1/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "ast_serialize",
+      "obligations": "Permissive. Retain copyright and permission notice.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/mit",
+      "requires": [],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "dev",
+      "sha256": "9f99786e0d62082a5b121b3437f3167562133711df22128de1e9886f57f0b226",
+      "source_url": "https://github.com/mypyc/ast_serialize",
+      "spdx_concluded": "MIT",
+      "spdx_declared": "MIT",
+      "version": "0.13.1"
+    },
+    {
+      "bundled": [],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "build-1.6.1-py3-none-any.whl",
+      "license_url": "https://github.com/pypa/build/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/build/1.6.1/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "build",
+      "obligations": "Permissive. Retain copyright and permission notice.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/mit",
+      "requires": [
+        "packaging",
+        "pyproject_hooks"
+      ],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "build",
+      "sha256": "ecd351a4be9d35a9eaaba244a7687143c9c7d4aea6ac964e7e7ddab20cbcf4e7",
+      "source_url": "https://github.com/pypa/build",
+      "spdx_concluded": "MIT",
+      "spdx_declared": "MIT",
+      "version": "1.6.1"
+    },
+    {
+      "bundled": [],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "hypothesis-6.170.28-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "license_url": "https://github.com/HypothesisWorks/hypothesis/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/hypothesis/6.170.28/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "hypothesis",
+      "obligations": "Weak, file-level copyleft. Modified MPL-covered files must remain under MPL-2.0 and source for those files must be offered; larger combined work may carry other terms. Development-only here.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/mpl-2.0",
+      "requires": [
+        "sortedcontainers>=2.1.0,<3.0.0"
+      ],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "dev",
+      "sha256": "0aa9cead06a4eff0630596aa230559475d3e190dabb94449ab05e0264604c956",
+      "source_url": "https://github.com/HypothesisWorks/hypothesis",
+      "spdx_concluded": "MPL-2.0",
+      "spdx_declared": "MPL-2.0",
+      "version": "6.170.28"
+    },
+    {
+      "bundled": [],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "iniconfig-2.3.1-py3-none-any.whl",
+      "license_url": "https://github.com/pytest-dev/iniconfig/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/iniconfig/2.3.1/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "iniconfig",
+      "obligations": "Permissive. Retain copyright and permission notice.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/mit",
+      "requires": [],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "dev",
+      "sha256": "9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7",
+      "source_url": "https://github.com/pytest-dev/iniconfig",
+      "spdx_concluded": "MIT",
+      "spdx_declared": "MIT",
+      "version": "2.3.1"
+    },
+    {
+      "bundled": [
+        {
+          "evidence": "librt-0.17.0.dist-info/licenses/LICENSE",
+          "name": "mypyc-runtime",
+          "spdx": "MIT",
+          "version": "0.17.0"
+        }
+      ],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "librt-0.17.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "license_url": "https://github.com/mypyc/librt/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/librt/0.17.0/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "librt",
+      "obligations": "Permissive. Retain copyright and permission notice.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/mit",
+      "requires": [
+        "mypy_extensions>=1.2.0"
+      ],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "dev",
+      "sha256": "afa8a6a1916f155e6f35c48d6cb547849af79e07060e36b6aaec1d1c63dc3c7e",
+      "source_url": "https://github.com/mypyc/librt",
+      "spdx_concluded": "MIT",
+      "spdx_declared": "MIT",
+      "version": "0.17.0"
+    },
+    {
+      "bundled": [
+        {
+          "evidence": "mypy-2.4.1.dist-info/licenses/mypy/typeshed/LICENSE",
+          "name": "typeshed",
+          "spdx": "Apache-2.0",
+          "version": "bundled"
+        }
+      ],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "mypy-2.4.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "license_url": "https://github.com/python/mypy/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/mypy/2.4.1/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "mypy",
+      "obligations": "Permissive. Retain copyright and permission notice.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/mit",
+      "requires": [
+        "typing_extensions>=4.6.0",
+        "mypy_extensions>=1.0.0",
+        "pathspec>=1.0.0",
+        "librt>=0.16.0",
+        "ast-serialize<1.0.0,>=0.12.1"
+      ],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "dev",
+      "sha256": "a20ff6cd2af7a670c64f089bfa5fbcebe8ff3bf896c5e6ac7c9862c7960e4494",
+      "source_url": "https://github.com/python/mypy",
+      "spdx_concluded": "MIT",
+      "spdx_declared": "MIT",
+      "version": "2.4.1"
+    },
+    {
+      "bundled": [],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "mypy_extensions-1.2.0-py3-none-any.whl",
+      "license_url": "https://github.com/python/mypy_extensions/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/mypy_extensions/1.2.0/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "mypy_extensions",
+      "obligations": "Permissive. Retain copyright and permission notice.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/mit",
+      "requires": [],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "dev",
+      "sha256": "993e7a20aa5671eb41a7132cf555af30062da99729601601b9a8382b11cae768",
+      "source_url": "https://github.com/python/mypy_extensions",
+      "spdx_concluded": "MIT",
+      "spdx_declared": "MIT",
+      "version": "1.2.0"
+    },
+    {
+      "bundled": [],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "packaging-26.4-py3-none-any.whl",
+      "license_url": "https://github.com/pypa/packaging/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/packaging/26.4/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "packaging",
+      "obligations": "Permissive. Retain NOTICE/LICENSE, preserve copyright and patent notices, state changes where applicable.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/apache-2.0",
+      "requires": [],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "build",
+      "sha256": "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2",
+      "source_url": "https://github.com/pypa/packaging",
+      "spdx_concluded": "Apache-2.0",
+      "spdx_declared": "Apache-2.0 OR BSD-2-Clause",
+      "version": "26.4"
+    },
+    {
+      "bundled": [],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "pathspec-1.1.1-py3-none-any.whl",
+      "license_url": "https://github.com/cpburnz/python-pathspec/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/pathspec/1.1.1/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "pathspec",
+      "obligations": "Weak, file-level copyleft. Modified MPL-covered files must remain under MPL-2.0 and source for those files must be offered; larger combined work may carry other terms. Development-only here.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/mpl-2.0",
+      "requires": [],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "dev",
+      "sha256": "a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189",
+      "source_url": "https://github.com/cpburnz/python-pathspec",
+      "spdx_concluded": "MPL-2.0",
+      "spdx_declared": "MPL-2.0",
+      "version": "1.1.1"
+    },
+    {
+      "bundled": [],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "pluggy-1.7.0-py3-none-any.whl",
+      "license_url": "https://github.com/pytest-dev/pluggy/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/pluggy/1.7.0/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "pluggy",
+      "obligations": "Permissive. Retain copyright and permission notice.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/mit",
+      "requires": [],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "dev",
+      "sha256": "7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec",
+      "source_url": "https://github.com/pytest-dev/pluggy",
+      "spdx_concluded": "MIT",
+      "spdx_declared": "MIT",
+      "version": "1.7.0"
+    },
+    {
+      "bundled": [],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "pygments-2.21.0-py3-none-any.whl",
+      "license_url": "https://github.com/pygments/pygments/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/Pygments/2.21.0/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "Pygments",
+      "obligations": "Permissive. Retain copyright and license text.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/bsd-2-clause",
+      "requires": [],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "dev",
+      "sha256": "2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9",
+      "source_url": "https://github.com/pygments/pygments",
+      "spdx_concluded": "BSD-2-Clause",
+      "spdx_declared": "BSD-2-Clause",
+      "version": "2.21.0"
+    },
+    {
+      "bundled": [],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "pyproject_hooks-1.3.3-py3-none-any.whl",
+      "license_url": "https://github.com/pypa/pyproject-hooks/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/pyproject_hooks/1.3.3/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "pyproject_hooks",
+      "obligations": "Permissive. Retain copyright and permission notice.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/mit",
+      "requires": [],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "build",
+      "sha256": "5fc53fdac9f7bd63fbcdc868fb5f90b4784d78a53a3d3388cd738b807441a20b",
+      "source_url": "https://github.com/pypa/pyproject-hooks",
+      "spdx_concluded": "MIT",
+      "spdx_declared": "MIT",
+      "version": "1.3.3"
+    },
+    {
+      "bundled": [],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "pytest-9.2.0-py3-none-any.whl",
+      "license_url": "https://github.com/pytest-dev/pytest/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/pytest/9.2.0/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "pytest",
+      "obligations": "Permissive. Retain copyright and permission notice.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/mit",
+      "requires": [
+        "iniconfig>=2",
+        "packaging>=24",
+        "pluggy<2,>=1.6",
+        "pygments>=2.15"
+      ],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "dev",
+      "sha256": "07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588",
+      "source_url": "https://github.com/pytest-dev/pytest",
+      "spdx_concluded": "MIT",
+      "spdx_declared": "MIT",
+      "version": "9.2.0"
+    },
+    {
+      "bundled": [],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "ruff-0.17.6-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "license_url": "https://github.com/astral-sh/ruff/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/ruff/0.17.6/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "ruff",
+      "obligations": "Permissive. Retain copyright and permission notice.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/mit",
+      "requires": [],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "dev",
+      "sha256": "aa3b08254a732acba246891089a152c47c5733dc36b8ecb76ce8602f8326e5e4",
+      "source_url": "https://github.com/astral-sh/ruff",
+      "spdx_concluded": "MIT",
+      "spdx_declared": "MIT",
+      "version": "0.17.6"
+    },
+    {
+      "bundled": [
+        {
+          "evidence": "setuptools/_vendor/autocommand-2.2.2.dist-info/LICENSE",
+          "name": "autocommand",
+          "spdx": "LGPL-3.0-only",
+          "version": "2.2.2"
+        },
+        {
+          "evidence": "setuptools/_vendor/backports.tarfile-1.2.0.dist-info/LICENSE",
+          "name": "backports.tarfile",
+          "spdx": "PSF-2.0",
+          "version": "1.2.0"
+        },
+        {
+          "evidence": "setuptools/_vendor/importlib_metadata-8.7.1.dist-info/licenses/LICENSE",
+          "name": "importlib_metadata",
+          "spdx": "Apache-2.0",
+          "version": "8.7.1"
+        },
+        {
+          "evidence": "setuptools/_vendor/jaraco.text-4.0.0.dist-info/LICENSE",
+          "name": "jaraco.text",
+          "spdx": "MIT",
+          "version": "4.0.0"
+        },
+        {
+          "evidence": "setuptools/_vendor/jaraco_context-6.1.0.dist-info/licenses/LICENSE",
+          "name": "jaraco_context",
+          "spdx": "MIT",
+          "version": "6.1.0"
+        },
+        {
+          "evidence": "setuptools/_vendor/jaraco_functools-4.4.0.dist-info/licenses/LICENSE",
+          "name": "jaraco_functools",
+          "spdx": "MIT",
+          "version": "4.4.0"
+        },
+        {
+          "evidence": "setuptools/_vendor/more_itertools-10.8.0.dist-info/licenses/LICENSE",
+          "name": "more_itertools",
+          "spdx": "MIT",
+          "version": "10.8.0"
+        },
+        {
+          "evidence": "setuptools/_vendor/packaging-26.3.dist-info/licenses/LICENSE",
+          "name": "packaging",
+          "spdx": "Apache-2.0",
+          "version": "26.3"
+        },
+        {
+          "evidence": "setuptools/_vendor/platformdirs-4.4.0.dist-info/licenses/LICENSE",
+          "name": "platformdirs",
+          "spdx": "MIT",
+          "version": "4.4.0"
+        },
+        {
+          "evidence": "setuptools/_vendor/tomli-2.4.0.dist-info/licenses/LICENSE",
+          "name": "tomli",
+          "spdx": "MIT",
+          "version": "2.4.0"
+        },
+        {
+          "evidence": "setuptools/_vendor/wheel-0.46.3.dist-info/licenses/LICENSE.txt",
+          "name": "wheel",
+          "spdx": "MIT",
+          "version": "0.46.3"
+        },
+        {
+          "evidence": "setuptools/_vendor/zipp-3.23.0.dist-info/licenses/LICENSE",
+          "name": "zipp",
+          "spdx": "MIT",
+          "version": "3.23.0"
+        }
+      ],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "setuptools-84.2.1-py3-none-any.whl",
+      "license_url": "https://github.com/pypa/setuptools/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/setuptools/84.2.1/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "setuptools",
+      "obligations": "Permissive. Retain copyright and permission notice.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/mit",
+      "requires": [],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "build",
+      "sha256": "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2",
+      "source_url": "https://github.com/pypa/setuptools",
+      "spdx_concluded": "MIT",
+      "spdx_declared": "MIT",
+      "version": "84.2.1"
+    },
+    {
+      "bundled": [],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "slipcover-1.1.0-cp310-abi3-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl",
+      "license_url": "https://github.com/plasma-umass/slipcover/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/slipcover/1.1.0/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "slipcover",
+      "obligations": "Permissive. Retain NOTICE/LICENSE, preserve copyright and patent notices, state changes where applicable.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/apache-2.0",
+      "requires": [
+        "tabulate"
+      ],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "dev",
+      "sha256": "ca0fe66a2d3912009827868bdc3a08e052aff617172fccfcbaa7ed16e9e0d9f1",
+      "source_url": "https://github.com/plasma-umass/slipcover",
+      "spdx_concluded": "Apache-2.0",
+      "spdx_declared": "Apache-2.0",
+      "version": "1.1.0"
+    },
+    {
+      "bundled": [],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "sortedcontainers-2.4.0-py2.py3-none-any.whl",
+      "license_url": "https://github.com/grantjenks/python-sortedcontainers/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/sortedcontainers/2.4.0/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "sortedcontainers",
+      "obligations": "Permissive. Retain NOTICE/LICENSE, preserve copyright and patent notices, state changes where applicable.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/apache-2.0",
+      "requires": [],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "dev",
+      "sha256": "a163dcaede0f1c021485e957a39245190e74249897e2ae4b2aa38595db237ee0",
+      "source_url": "https://github.com/grantjenks/python-sortedcontainers",
+      "spdx_concluded": "Apache-2.0",
+      "spdx_declared": "Apache-2.0",
+      "version": "2.4.0"
+    },
+    {
+      "bundled": [],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "tabulate-0.10.0-py3-none-any.whl",
+      "license_url": "https://github.com/astanin/python-tabulate/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/tabulate/0.10.0/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "tabulate",
+      "obligations": "Permissive. Retain copyright and permission notice.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/mit",
+      "requires": [],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "dev",
+      "sha256": "f0b0622e567335c8fabaaa659f1b33bcb6ddfe2e496071b743aa113f8774f2d3",
+      "source_url": "https://github.com/astanin/python-tabulate",
+      "spdx_concluded": "MIT",
+      "spdx_declared": "MIT",
+      "version": "0.10.0"
+    },
+    {
+      "bundled": [],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "typing_extensions-4.16.0-py3-none-any.whl",
+      "license_url": "https://github.com/python/typing_extensions/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/typing_extensions/4.16.0/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "typing_extensions",
+      "obligations": "Permissive Python Software Foundation terms; retain license and attribution.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/psf-2.0",
+      "requires": [],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "dev",
+      "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+      "source_url": "https://github.com/python/typing_extensions",
+      "spdx_concluded": "PSF-2.0",
+      "spdx_declared": "PSF-2.0",
+      "version": "4.16.0"
+    },
+    {
+      "bundled": [],
+      "compatibility": "OSI-approved; compatible with a local-first application. Reviewed for bundled/native content.",
+      "filename": "wheel-0.48.0-py3-none-any.whl",
+      "license_url": "https://github.com/pypa/wheel/blob/main/LICENSE",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/wheel/0.48.0/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "wheel",
+      "obligations": "Permissive. Retain copyright and permission notice.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/mit",
+      "requires": [
+        "packaging"
+      ],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "build",
+      "sha256": "3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab",
+      "source_url": "https://github.com/pypa/wheel",
+      "spdx_concluded": "MIT",
+      "spdx_declared": "MIT",
+      "version": "0.48.0"
+    },
+    {
+      "bundled": [],
+      "compatibility": "Bootstrap-only wheel bundled with the qualified CPython interpreter; not a runtime dependency.",
+      "filename": "pip-25.0.1-py3-none-any.whl",
+      "license_url": "https://github.com/pypa/pip/blob/main/LICENSE.txt",
+      "maintenance": {
+        "evidence": "https://pypi.org/project/pip/25.0.1/",
+        "reviewed": "2026-12-04",
+        "status": "active"
+      },
+      "name": "pip",
+      "obligations": "Permissive. Retain copyright and permission notice.",
+      "osi_approved": true,
+      "osi_evidence": "https://opensource.org/licenses/MIT",
+      "requires": [],
+      "reviewed": "2026-12-04",
+      "reviewer": "foundation-maintainer",
+      "role": "bootstrap",
+      "sha256": "c46efd13b6aa8279f33f2864459c8ce587ea6a1a59ee20de055868d8f7688f7f",
+      "source_url": "https://github.com/pypa/pip",
+      "spdx_concluded": "MIT",
+      "spdx_declared": "MIT",
+      "version": "25.0.1"
+    }
+  ],
+  "platform": "linux-x86_64-cpython312",
+  "python": "3.12",
+  "schema_version": 1
+}

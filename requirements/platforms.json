@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "platforms": {
+    "linux-x86_64-cpython312": {
+      "description": "Linux x86_64, CPython 3.12, glibc userspace",
+      "distro_family": ["debian", "ubuntu", "arch"],
+      "architecture": "x86_64",
+      "python_implementation": "CPython",
+      "python_minor": "3.12",
+      "python_baseline": "3.12.14",
+      "evidence": "docs/dependencies.md#linux-x86_64-cpython312",
+      "lock": "requirements/locks/linux-x86_64-cpython312.txt",
+      "license_ledger": "requirements/licensing/linux-x86_64-cpython312.json"
+    }
+  }
+}

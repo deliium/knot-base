@@ -1,0 +1,48 @@
+# Knot Base — Minimal Linux Threat Model
+
+Scope: the v1 foundation. Trusted: the local user and the normal-user processes they
+start. Untrusted: imported source bytes, Markdown/YAML/HTML/PDF metadata, attachment
+contents, model prompts and outputs, Git contents from other devices, path strings in
+requests, and any future network response.
+
+Out of scope: malicious Python running as the same Unix user, a compromised kernel or
+firmware, physical access, and deliberate edits the user makes in another editor.
+Indices and logs are not authoritative; the canonical Git vault is.
+
+## Assets
+
+- Original source material and archived attachments.
+- Canonical notes and their stable UUIDv4 identity.
+- Approval authority and review decisions.
+- Secrets, tokens and paths to private data.
+- Local recovery journals, audit records and backup state.
+
+## Threat register
+
+| ID | Untrusted input / threat | Asset affected | Mitigation | Verification / owner |
+|---|---|---|---|---|
+| T1 | Markdown/YAML/HTML/PDF executes code, renders active content, fetches remote resources or expands entities | User process, sources | Treat all as input data. Bounded parsers, no HTML rendering, no external entity fetch, safe YAML loader (no arbitrary tags/aliases), size limits; typed issue and original retained | 02/03 parser tests; foundation documents the boundary |
+| T2 | Path traversal, absolute paths, NUL/backslash tricks, `.`/`..`, symlinks, FIFOs, devices, hard links or multiply linked write targets | Vault, host files | Checked `VaultRelativePath`; descriptor-relative `O_NOFOLLOW` opens; pin then reopen via `/proc/self/fd`; reject non-regular, cross-device, multiply linked targets; apply-time root anchoring in 05 | `tests/unit/test_safe_read.py`, Task 5; 05 apply tests |
+| T3 | Symlink/name swap between validation and open | Vault | Pin `O_PATH` descriptor, re-check device/inode/type, reopen only the pinned descriptor; fail closed if procfs is unavailable | `test_safe_read.py` swap/barrier cases |
+| T4 | Config injection, oversized or malformed TOML, unknown keys, unsafe permissions | Local runtime, secrets | 64 KiB cap, strict schema, unknown-key failure, owner and group/world-write checks; absent config is normal | Task 5 `test_runtime.py`; Task 6 doctor tests |
+| T5 | Model prompt or output selects permissions, destinations, commands, credentials or tools | Approval authority, vault | Model output is inert text. Ports expose no permission, tool, path or credential fields. Explicit user policy is validated outside the model | Phase 3 protocol tests; 07 hostile-output tests |
+| T6 | Missing, forged, replayed or stale approval; root directory substituted at the same path | Canonical notes | High-entropy in-process permit bound to change digest, scope, session challenge and checkout device/inode; single claim; replay only returns a verified `already_applied`; `STALE_REVISION` on changed base/Git HEAD/bytes | `tests/unit/test_approval.py`; Task 8/9 |
+| T7 | Direct write bypasses `ApprovalGateway`/`ChangeApplier` through a provider or composition | Canonical notes | Only the apply bundle receives the applier; AST import/capability guard; providers never receive vault root handles | `tests/architecture/test_write_boundary.py` |
+| T8 | Git divergence, conflicted index, case-folding collisions, destination collisions or overwritten attachments | Canonical vault | Bind approval to exact revision and Git HEAD; reject collisions case-insensitively; journal and preimages; stop as `RECOVERY_REQUIRED`; never reset Git or overwrite unknown bytes | Task 8 contract; 05/08 gates |
+| T9 | Secret, prompt, source bytes, absolute path or traceback leaks through logs/CLI JSON | Secrets, privacy | Fixed allowlisted log fields, no free text, redacted structured stderr, fixed public error messages; JSON projects only documented keys | `tests/unit/test_diagnostics.py`, Task 6 integration |
+| T10 | Network access or hosted dependency occurs implicitly | Sovereignty, offline reproducibility | Default offline; config opt-in alone performs no I/O; no provider imports at startup; CI runs in a network namespace; socket spies in tests | Task 6/11, 07 consent tests |
+| T11 | Dependency with unknown, non-OSI or incompatible license is installed | Legal/redistribution | Offline license ledger, exact artifact hashes, SPDX review, fail-closed gate; SQLite/public-domain conflict explicitly gated | `tests/unit/test_dependency_gate.py`, Task 2 |
+| T12 | Malicious or oversized source causes unbounded memory/CPU or code execution in tests | CI, user process | Bounded reads and parser limits; synthetic fixtures only; no real corpus; deterministic properties | Task 5 `test_safe_read.py`; 03 parser bounds |
+| T13 | Fixture or CI executes code from the live checkout instead of an approved export | CI, release evidence | Operator-installed launcher, `git archive` export, network namespace, installed-wheel origin checks, no scripts from the working tree | Task 11 `test_installed_cli.py` and sentinels |
+| T14 | Loss of local state silently rewrites canonical content | Canonical vault | Runtime is rebuildable; recovery records take precedence over cleanup; canonical vault wins | 05/08 gates; documented in ADR 0003 |
+
+## Residual risks
+
+- A same-UID attacker can bypass Python-level checks. The boundary is a normal-user
+  scaffold, not a sandbox.
+- Hash equality proves bytes, not meaning. A human reviewer remains responsible for
+  editorial and semantic preservation.
+- Filesystem metadata checks are not a multi-process transaction. Real writes need the
+  plan 05 journal, locks and recovery tests.
+- First-party `LICENSE` is CC0-1.0, which is not OSI-approved. Any public release that
+  claims OSI licensing must resolve this separately from dependency admission.
