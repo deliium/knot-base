@@ -150,9 +150,9 @@ Only 01 is an actual plan ID in this repository. The numbers, ownership and edge
 
 ### Phase 2: Linux runtime discovery and diagnostics
 
-- [ ] Task 4: Define results and redacted diagnostics ([details](phase-02-linux-runtime.md#task-4-define-results-and-redacted-diagnostics)) (depends on 3)
-- [ ] Task 5: Discover isolated XDG and vault paths ([details](phase-02-linux-runtime.md#task-5-discover-isolated-xdg-and-vault-paths)) (depends on 4)
-- [ ] Task 6: Deliver read-only doctor diagnostics ([details](phase-02-linux-runtime.md#task-6-deliver-read-only-doctor-diagnostics)) (depends on 3, 4, 5)
+- [x] Task 4: Define results and redacted diagnostics ([details](phase-02-linux-runtime.md#task-4-define-results-and-redacted-diagnostics)) (depends on 3)
+- [x] Task 5: Discover isolated XDG and vault paths ([details](phase-02-linux-runtime.md#task-5-discover-isolated-xdg-and-vault-paths)) (depends on 4)
+- [x] Task 6: Deliver read-only doctor diagnostics ([details](phase-02-linux-runtime.md#task-6-deliver-read-only-doctor-diagnostics)) (depends on 3, 4, 5)
 
 ### Phase 3: Provider and approval contracts
 
