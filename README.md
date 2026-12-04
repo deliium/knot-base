@@ -36,7 +36,7 @@ with CPython 3.12:
 
 ```bash
 # Install the project wheel from an approved local wheelhouse.
-python3.12 -m venv .venv
+# The target venv must be absent or empty; the script creates it.
 tools/bootstrap-offline.sh linux-x86_64-cpython312 /absolute/path/to/wheelhouse .venv
 .venv/bin/python -m build --no-isolation --outdir dist
 .venv/bin/python -m pip install --no-index --no-deps dist/knot_base-0.1.0-py3-none-any.whl
