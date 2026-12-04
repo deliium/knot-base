@@ -19,9 +19,10 @@ import re
 import subprocess
 import sys
 import zipfile
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
 ALLOWED_ROLES = {"runtime", "build", "dev", "platform", "bootstrap", "vendored"}
 SYSTEM_NATIVE_LIBS = {
@@ -130,7 +131,7 @@ def validate_spdx(declared: str, concluded: str, *, exception_reviewed: bool) ->
         return errors
 
     if " WITH " in declared:
-        base, _, exception = declared.partition(" WITH ")
+        base = declared.partition(" WITH ")[0]
         if not exception_reviewed:
             errors.append("WITH exception was not explicitly reviewed")
         if _normalize_license(concluded.split(" WITH ")[0]) != _normalize_license(base):
@@ -204,7 +205,9 @@ def validate_record(record: Mapping[str, Any], *, today: dt.date | None = None) 
         if reviewed is None:
             issues.append(GateIssue("MAINTENANCE_EVIDENCE_MISSING", subject, "maintenance review date is absent"))
         elif (today - reviewed).days > 365:
-            issues.append(GateIssue("MAINTENANCE_EVIDENCE_EXPIRED", subject, "maintenance review is older than 365 days"))
+            issues.append(
+                GateIssue("MAINTENANCE_EVIDENCE_EXPIRED", subject, "maintenance review is older than 365 days")
+            )
         expires = _parse_date(maintenance.get("expires_at"))
         if expires is not None and expires < today:
             issues.append(GateIssue("MAINTENANCE_EVIDENCE_EXPIRED", subject, "maintenance evidence has expired"))
@@ -214,19 +217,19 @@ def validate_record(record: Mapping[str, Any], *, today: dt.date | None = None) 
             issues.append(GateIssue("BUNDLED_COMPONENT_INVALID", subject, "bundled component record is not an object"))
             continue
         if component.get("spdx") in BLOCKED_LICENSES or not isinstance(component.get("spdx"), str):
-            issues.append(GateIssue("BUNDLED_COMPONENT_UNREVIEWED", subject, "bundled component has no reviewed SPDX term"))
+            issues.append(
+                GateIssue("BUNDLED_COMPONENT_UNREVIEWED", subject, "bundled component has no reviewed SPDX term")
+            )
         if not component.get("evidence"):
-            issues.append(GateIssue("BUNDLED_COMPONENT_UNREVIEWED", subject, "bundled component has no license evidence"))
+            issues.append(
+                GateIssue("BUNDLED_COMPONENT_UNREVIEWED", subject, "bundled component has no license evidence")
+            )
     return issues
 
 
 def _metadata_from_wheel(path: Path) -> tuple[str, str, list[str], str]:
     with zipfile.ZipFile(path) as archive:
-        names = [
-            name
-            for name in archive.namelist()
-            if name.count("/") == 1 and name.endswith(".dist-info/METADATA")
-        ]
+        names = [name for name in archive.namelist() if name.count("/") == 1 and name.endswith(".dist-info/METADATA")]
         if len(names) != 1:
             raise ValueError("wheel must contain exactly one METADATA file")
         raw = archive.read(names[0])
@@ -238,7 +241,8 @@ def _metadata_from_wheel(path: Path) -> tuple[str, str, list[str], str]:
         if not declared or declared.upper() == "UNKNOWN":
             classifiers = [item for item in message.get_all("Classifier", []) if item.startswith("License ::")]
             declared = CLASSIFIER_LICENSE_MAP.get(
-                classifiers[0].split("::")[-1].strip(), "" if not classifiers else classifiers[0].split("::")[-1].strip()
+                classifiers[0].split("::")[-1].strip(),
+                "" if not classifiers else classifiers[0].split("::")[-1].strip(),
             )
     return message.get("Name", ""), message.get("Version", ""), requires, declared
 
@@ -263,9 +267,7 @@ def _marker_applies(marker: str) -> bool:
         return False
     if "python_version < 3.10.2" in low or "python_full_version < 3.10.2" in low:
         return False
-    if "python_version >= 3.15" in low:
-        return False
-    return True
+    return "python_version >= 3.15" not in low
 
 
 def required_closure(requires: Iterable[str]) -> set[str]:
@@ -290,9 +292,7 @@ def _wheel_matches_platform(filename: str, platform: Mapping[str, Any]) -> bool:
         return False
     if arch == "aarch64" and ("x86_64" in lower or "amd64" in lower or "i686" in lower):
         return False
-    if not any(tag in lower for tag in (f"cp{python_minor}", "abi3", "py3", "py2.py3")):
-        return False
-    return True
+    return any(tag in lower for tag in (f"cp{python_minor}", "abi3", "py3", "py2.py3"))
 
 
 def _find_wheel(wheelhouse: Path, record: Mapping[str, Any]) -> Path | None:
@@ -331,7 +331,11 @@ def check_artifacts(
         return [GateIssue("PLATFORM_UNKNOWN", platform_key, "platform is not present in platforms.json")]
     if ledger.get("platform") != platform_key:
         issues.append(GateIssue("PLATFORM_MISMATCH", platform_key, "license ledger targets a different platform"))
-    records = {normalize_name(str(item.get("name", ""))): item for item in ledger.get("artifacts", []) if isinstance(item, dict)}
+    records = {
+        normalize_name(str(item.get("name", ""))): item
+        for item in ledger.get("artifacts", [])
+        if isinstance(item, dict)
+    }
     missing = sorted(set(lock) - set(records))
     extra = sorted(set(records) - set(lock))
     for name in missing:
@@ -352,7 +356,9 @@ def check_artifacts(
 
         if record.get("role") == "bootstrap":
             if bootstrap is None:
-                issues.append(GateIssue("BOOTSTRAP_EVIDENCE_MISSING", name, "ensurepip bundle directory is unavailable"))
+                issues.append(
+                    GateIssue("BOOTSTRAP_EVIDENCE_MISSING", name, "ensurepip bundle directory is unavailable")
+                )
                 continue
             wheel = bootstrap / str(record.get("filename", ""))
             if not wheel.is_file():
@@ -387,7 +393,9 @@ def check_artifacts(
             ledger_concluded = _normalize_license(str(record.get("spdx_concluded", "")))
             branches = {_normalize_license(branch) for branch in split_expression(declared_norm)}
             if declared_norm not in {ledger_declared, ledger_concluded} and ledger_concluded not in branches:
-                issues.append(GateIssue("LICENSE_METADATA_DRIFT", name, "wheel license metadata differs from the ledger"))
+                issues.append(
+                    GateIssue("LICENSE_METADATA_DRIFT", name, "wheel license metadata differs from the ledger")
+                )
 
     if bootstrap is not None:
         reviewed = {str(record.get("filename")) for record in records.values() if record.get("role") == "bootstrap"}
@@ -432,7 +440,11 @@ def check_installed(
     issues: list[GateIssue] = []
     if platform_key not in platforms.get("platforms", {}):
         return [GateIssue("PLATFORM_UNKNOWN", platform_key, "platform is not present in platforms.json")]
-    records = {normalize_name(str(item.get("name", ""))): item for item in ledger.get("artifacts", []) if isinstance(item, dict)}
+    records = {
+        normalize_name(str(item.get("name", ""))): item
+        for item in ledger.get("artifacts", [])
+        if isinstance(item, dict)
+    }
     installed: dict[str, importlib.metadata.Distribution] = {
         normalize_name(dist.metadata["Name"]): dist for dist in importlib.metadata.distributions()
     }
@@ -461,7 +473,7 @@ def check_installed(
 
 
 def _created_timestamp(epoch: int) -> str:
-    return dt.datetime.fromtimestamp(epoch, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return dt.datetime.fromtimestamp(epoch, tz=dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def build_sbom(ledger: Mapping[str, Any], platform_key: str, epoch: int) -> dict[str, Any]:

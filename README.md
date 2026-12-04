@@ -1,0 +1,109 @@
+# Knot Base
+
+Knot Base (`knot-base`, command `kb`) is a local-first, human-guided **knowledge
+compiler** for Obsidian-native Markdown. It turns sources and existing rich articles
+into a coherent, interconnected personal encyclopedia while preserving evidence and
+original material.
+
+Knot Base is Linux-first, uses only reviewed open-source components, keeps canonical
+knowledge in a Git-synced Markdown vault, and requires explicit human approval for every
+durable knowledge write.
+
+## Current foundation commands
+
+```text
+kb --help
+kb version
+kb doctor [--vault ABSOLUTE_PATH] [--json] [--verbose]
+```
+
+- `kb doctor` is read-only. It inspects Python/Linux prerequisites, XDG paths, local
+  configuration, vault selection and optional capabilities. It never scans notes,
+  opens a socket, uses SQLite or creates directories.
+- `--json` emits exactly one UTF-8 object:
+  `{"schema_version":1,"ok":bool,"checks":[...],"error":null|Error}`.
+- Logs go to stderr. Default output contains no vault paths, prompts, secrets or source
+  bytes.
+
+Exit codes: `0` success; `2` invalid argument/config/unsafe path; `3` unavailable,
+policy-denied, approval-required/invalid or not-found; `4` stale revision, identity or
+destination conflict, recovery required or busy; `1` I/O, internal or install failure.
+
+## Offline installation
+
+The wheelhouse is operator-provisioned and reviewed. On a qualified Linux x86_64 host
+with CPython 3.12:
+
+```bash
+# Install the project wheel from an approved local wheelhouse.
+python3.12 -m venv .venv
+tools/bootstrap-offline.sh linux-x86_64-cpython312 /absolute/path/to/wheelhouse .venv
+.venv/bin/python -m build --no-isolation --outdir dist
+.venv/bin/python -m pip install --no-index --no-deps dist/knot_base-0.1.0-py3-none-any.whl
+.venv/bin/kb --help
+.venv/bin/kb version
+.venv/bin/kb doctor --json
+```
+
+`tools/bootstrap-offline.sh` runs the license/hash gate before any install, uses only
+the staged local copies and emits an SPDX inventory when `--sbom` is supplied. No
+network access is required after the wheelhouse exists.
+
+## Configuration
+
+Configuration is optional and lives at `$XDG_CONFIG_HOME/knot-base/config.toml` (or
+`~/.config/knot-base/config.toml`). See [`docs/examples/config.toml`](docs/examples/config.toml).
+An absent file is normal. Network access defaults to off; `allow_remote = true` only
+records local opt-in and performs no I/O by itself.
+
+Runtime caches, staged input, indices, queues, logs and recovery state live under XDG
+directories and are rebuildable. They are never committed to Git. Canonical notes,
+attachments and approved `.knowledge/` metadata live in the vault; see
+[`docs/vault-format.md`](docs/vault-format.md).
+
+## v1 and v2 boundaries
+
+The foundation is a functional, safe CLI. Later v1 plans will add these command
+surfaces — they are **not** guarantees of the current build:
+
+```text
+kb vault inspect
+kb source stage <path>
+kb analyze <source>
+kb proposals list|show|review
+kb apply <proposal>
+kb recover
+kb index rebuild
+kb search <query>
+kb sync status
+```
+
+v2 moves end-user controls into Obsidian/plugin integration using the same application
+services. No separate visual editor, web app or mandatory app binary is planned.
+
+## Git workflow
+
+Knot Base uses Git but **never** creates branches, worktrees, pull requests or pushes on
+its own. Implementation and vault history stay on the existing `main` branch; syncing is
+user-controlled. Verify with:
+
+```bash
+git symbolic-ref --short HEAD   # must print: main
+```
+
+## Documentation
+
+- [`docs/vision.md`](docs/vision.md) — product principles and flow
+- [`docs/architecture.md`](docs/architecture.md) — layers, ownership, dependency graph
+- [`docs/adr/`](docs/adr/) — architecture decision records
+- [`docs/threat-model.md`](docs/threat-model.md) — minimal Linux threat model
+- [`docs/dependencies.md`](docs/dependencies.md) — license/admission policy
+- [`docs/development.md`](docs/development.md) — contributor workflow
+- [`docs/vault-format.md`](docs/vault-format.md) — canonical vs local data
+
+## License
+
+The repository is dedicated under CC0-1.0 as recorded in [`LICENSE`](LICENSE). CC0 is a
+public dedication, not an OSI-approved license; no public release claiming OSI licensing
+is made by this foundation. Third-party components are admitted separately through the
+reviewed dependency ledger.

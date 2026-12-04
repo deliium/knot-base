@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Generic, Literal, TypeAlias, TypeVar
+from typing import Literal, TypeVar
 
 T = TypeVar("T")
 
-Severity: TypeAlias = Literal["info", "warning", "error", "blocking"]
+type Severity = Literal["info", "warning", "error", "blocking"]
 
 ERROR_TEXT: dict[str, str] = {
     "INVALID_ARGUMENT": "The request contains an invalid argument.",
@@ -61,7 +61,7 @@ class Error:
 
 
 @dataclass(frozen=True, slots=True)
-class Ok(Generic[T]):
+class Ok[T]:
     value: T
     issues: tuple[Issue, ...] = ()
 
@@ -72,10 +72,10 @@ class Err:
     issues: tuple[Issue, ...] = ()
 
 
-Result: TypeAlias = Ok[T] | Err
+type Result[T] = Ok[T] | Err
 
 
-def ok(value: T, issues: tuple[Issue, ...] = ()) -> Result[T]:
+def ok[T](value: T, issues: tuple[Issue, ...] = ()) -> Result[T]:
     return Ok(value, issues)
 
 
@@ -83,7 +83,7 @@ def err(code: str, *, retryable: bool = False, correlation_id: str = "") -> Resu
     return Err(Error(code, retryable=retryable or code in RETRYABLE_CODES, correlation_id=correlation_id))
 
 
-def is_ok(value: Result[T]) -> bool:
+def is_ok[T](value: Result[T]) -> bool:
     return isinstance(value, Ok)
 
 

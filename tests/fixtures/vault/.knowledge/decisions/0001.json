@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "decision_id": "0001",
+  "subject": "Atlas.md",
+  "decision": "keep-original-and-split-later",
+  "status": "synthetic-approved-example",
+  "evidence": "sha256 original retained under .knowledge/originals/sha256/",
+  "approved_by": "fixture-human"
+}

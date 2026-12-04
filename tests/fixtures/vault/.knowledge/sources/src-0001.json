@@ -1,0 +1,34 @@
+{
+  "archive_path": ".knowledge/originals/sha256/6a1860f572f50b7297fa2d185ce052c9287d73ae2368a0bfee5b3d6fead64118",
+  "digest": "sha256:6a1860f572f50b7297fa2d185ce052c9287d73ae2368a0bfee5b3d6fead64118",
+  "fixture_status": "synthetic",
+  "locator_mapping": [
+    {
+      "locator": {
+        "label": "Overview",
+        "type": "section"
+      },
+      "output": "Atlas.md",
+      "source": {
+        "end": 12,
+        "start": 0,
+        "type": "byte_span"
+      }
+    },
+    {
+      "locator": {
+        "label": "Calibration",
+        "type": "section"
+      },
+      "output": "Topics/Measurements.md",
+      "source": {
+        "end": 22,
+        "start": 13,
+        "type": "byte_span"
+      }
+    }
+  ],
+  "media_type": "text/plain",
+  "schema_version": 1,
+  "source_id": "src-0001"
+}

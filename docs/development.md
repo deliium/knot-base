@@ -1,0 +1,126 @@
+# Development
+
+## Supported baseline
+
+- Linux x86_64 (Debian/Ubuntu family and current Arch-derived distributions).
+- CPython 3.12+; the qualified platform key is `linux-x86_64-cpython312`.
+- No runtime third-party Python packages. Build/dev tools are pinned in
+  `requirements/locks/` and reviewed in `requirements/licensing/`.
+- No network is needed after the operator provisions the wheelhouse.
+
+## Toolchain intake
+
+Fetching artifacts is a separate maintenance action. A qualified person must:
+
+1. Download exact wheels for the target platform.
+2. Add one reviewed record per artifact (SPDX declared/concluded, OSI evidence,
+   maintenance, obligations, hash) to `requirements/licensing/<platform>.json`.
+3. Add one exact line per artifact to `requirements/locks/<platform>.txt`.
+4. Run the gate against the wheelhouse before installing anything:
+
+```bash
+python3.12 tools/check_dependencies.py \
+  --phase artifacts \
+  --platform linux-x86_64-cpython312 \
+  --wheelhouse /absolute/path/to/wheelhouse
+```
+
+5. Bootstrap an empty environment:
+
+```bash
+tools/bootstrap-offline.sh linux-x86_64-cpython312 /absolute/path/to/wheelhouse .venv
+```
+
+The script verifies private staged copies, creates the venv, installs with
+`--no-index --require-hashes --only-binary=:all: --no-deps`, runs `pip check` and then
+the installed-closure gate. It refuses to reuse a nonempty venv.
+
+## Build and versioning
+
+```bash
+.venv/bin/python -m build --no-isolation --outdir dist
+.venv/bin/python -m pip install --no-index --no-deps dist/knot_base-0.1.0-py3-none-any.whl
+```
+
+- Package version: PEP 440, currently `0.1.0`. The pre-v1 API is unstable; `1.0.0`
+  follows all v1 gates.
+- Wire/record schemas are versioned independently (`schema_version`). Do not infer a
+  schema version from the package version.
+- `kb version` reads `importlib.metadata.version("knot-base")`; there is no duplicate
+  version literal.
+
+## Static checks and tests
+
+```bash
+.venv/bin/ruff check src tests tools
+.venv/bin/ruff format --check src tests tools
+.venv/bin/python -m mypy --strict src/knot_base tests/fakes.py
+.venv/bin/python -m pytest -q
+```
+
+Coverage uses SlipCover (Apache-2.0), not coverage.py, because coverage.py measurement
+data uses SQLite and SQLite/FTS5 adoption is blocked by the OSI policy. The CI gate
+enforces 85% branch/line coverage for the installed package.
+
+Tests include unit, property-based (`hypothesis`), integration, architecture and
+installed-wheel checks. Fixtures are synthetic; no private corpus or network is used.
+
+## Fixtures
+
+`tests/fixtures/vault/` is a redistributable Obsidian specimen with synthetic UUIDv4
+notes, rich Markdown, a PNG, a CRLF original and portable `.knowledge/` records.
+`tests/fixtures/vault-manifest.json` records every expected byte hash.
+`tests/conftest.py` copies fixture bytes into private temporary directories; tests never
+write to the checked-in specimen.
+
+`tests/integration/test_git_fixture.py` creates a local bare repository, seeds `main`,
+clones two device-like checkouts with local transport only, and verifies identical note
+bytes/UUIDs with distinct local fingerprints.
+
+## CI
+
+Run the offline gate inside a network namespace:
+
+```bash
+unshare --user --map-root-user --net -- \
+  bash ci/check-linux.sh linux-x86_64-cpython312 /absolute/path/to/wheelhouse
+```
+
+It installs only the qualified closure, builds the wheel, installs it, runs Ruff, strict
+mypy, SlipCover + pytest, verifies the installed origin/RECORD/entry point, checks
+`pip check`, and runs the fresh-runtime CLI smoke. A network namespace is a required
+prerequisite; the script fails if it is absent.
+
+`ci/check-main.sh` is a template for a local systemd timer. Install a reviewed copy
+outside the checkout, set `KB_CHECKOUT`, `KB_PLATFORM`, `KB_WHEELHOUSE` and `KB_STATE`,
+and point `ExecStart` at the copy. It validates `main`, exports the exact commit with
+`git archive`, runs the check in a namespace, records only the tested SHA/outcome under
+operator state, and never pushes or creates branches. The optional timer runs every five
+minutes without remote Git operations.
+
+## Git discipline
+
+- Work on the existing `main` branch.
+- Do not create branches, worktrees, pull requests or automatically push.
+- Keep commits local and incremental.
+- Verify `git symbolic-ref --short HEAD` before committing.
+- Runtime state, wheelhouses, coverage/SBOM artifacts and secrets stay out of Git.
+
+## Logging and redaction
+
+Development logs are verbose but structured and redacted. Logs go to stderr as one JSON
+object per line with allowlisted event, operation and error fields. Never log prompts,
+source bytes, secrets, absolute user paths, diffs or tracebacks at the user boundary.
+`--verbose` enables debug records; public JSON output never includes logs.
+
+## Dependency obligations
+
+- Permissive licenses: retain notices/copyright/patent terms.
+- Weak copyleft (MPL-2.0, LGPL-3.0): retain covered-file source and relinking/notice
+  obligations. Current uses are development/build-only.
+- Strong/network copyleft: not admitted.
+- `NOASSERTION`, `LicenseRef-*`, unreviewed exceptions and non-OSI terms block.
+
+See `docs/dependencies.md` for the candidate comparison template. PageIndex, QMD,
+OpenKB, Cognee, Graphify, LightRAG, Graphiti, HippoRAG, Docling, MarkItDown and HTTP
+clients remain unadopted candidates.

@@ -36,8 +36,7 @@ def make_wheel(
         "Metadata-Version: 2.4\n"
         f"Name: {name}\n"
         f"Version: {version}\n"
-        f"License-Expression: {license_expr}\n"
-        + "".join(f"Requires-Dist: {item}\n" for item in requires)
+        f"License-Expression: {license_expr}\n" + "".join(f"Requires-Dist: {item}\n" for item in requires)
     )
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr(f"{name}-{version}.dist-info/METADATA", metadata)
@@ -91,7 +90,9 @@ def digest_of(path: Path) -> str:
 class LicenseExpressionTests(unittest.TestCase):
     def test_or_selection_is_reviewed(self) -> None:
         self.assertEqual(gate.validate_spdx("Apache-2.0 OR BSD-2-Clause", "Apache-2.0", exception_reviewed=False), [])
-        self.assertTrue(gate.validate_spdx("Apache-2.0 OR BSD-2-Clause", "Apache-2.0 OR BSD-2-Clause", exception_reviewed=False))
+        self.assertTrue(
+            gate.validate_spdx("Apache-2.0 OR BSD-2-Clause", "Apache-2.0 OR BSD-2-Clause", exception_reviewed=False)
+        )
 
     def test_and_requires_every_term(self) -> None:
         self.assertTrue(gate.validate_spdx("MIT AND Apache-2.0", "MIT", exception_reviewed=False))
@@ -155,9 +156,7 @@ class ArtifactGateTests(unittest.TestCase):
         empty_bootstrap = self.base / "empty-bootstrap"
         empty_bootstrap.mkdir()
         self.assertEqual(
-            gate.check_artifacts(
-                "linux-test", PLATFORMS, lock, ledger, self.wheelhouse, bootstrap_dir=empty_bootstrap
-            ),
+            gate.check_artifacts("linux-test", PLATFORMS, lock, ledger, self.wheelhouse, bootstrap_dir=empty_bootstrap),
             [],
         )
 
@@ -192,7 +191,7 @@ class ArtifactGateTests(unittest.TestCase):
         self.assertNotEqual(digest_of(reviewed), digest_of(reviewed.with_name("pip-26.0.0-py3-none-any.whl")))
 
     def test_hash_mismatch_fails(self) -> None:
-        wheel = make_wheel(self.wheelhouse, "alpha", "1.0")
+        make_wheel(self.wheelhouse, "alpha", "1.0")
         lock = {"alpha": gate.LockEntry("alpha", "1.0", "0" * 64)}
         ledger = self._ledger(record("alpha", "1.0", "0" * 64))
         codes = {issue.code for issue in gate.check_artifacts("linux-test", PLATFORMS, lock, ledger, self.wheelhouse)}
@@ -212,15 +211,13 @@ class ArtifactGateTests(unittest.TestCase):
         wheel = make_wheel(self.wheelhouse, "alpha", "1.0")
         lock = lock_line("alpha", "1.0", "0" * 64) + "\n"
         (project / "requirements" / "locks" / "linux-test.txt").write_text(lock, encoding="utf-8")
-        (project / "requirements" / "platforms.json").write_text(
-            json.dumps(PLATFORMS), encoding="utf-8"
-        )
+        (project / "requirements" / "platforms.json").write_text(json.dumps(PLATFORMS), encoding="utf-8")
         ledger = self._ledger(record("alpha", "1.0", "0" * 64))
         (project / "requirements" / "licensing" / "linux-test.json").write_text(json.dumps(ledger), encoding="utf-8")
 
         spy = self.base / "spy.log"
         wrapper = self.base / "python-spy"
-        wrapper.write_text(f"#!/bin/sh\necho \"$@\" >> {spy}\nexec {sys.executable} \"$@\"\n", encoding="utf-8")
+        wrapper.write_text(f'#!/bin/sh\necho "$@" >> {spy}\nexec {sys.executable} "$@"\n', encoding="utf-8")
         wrapper.chmod(0o755)
         env = dict(os.environ)
         env["KB_PYTHON"] = str(wrapper)

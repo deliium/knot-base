@@ -1,6 +1,3 @@
-from __future__ import annotations
-
-import os
 from pathlib import Path
 
 import pytest
@@ -112,7 +109,7 @@ def test_identity_uses_pinned_root_descriptor(tmp_path: Path) -> None:
     root.mkdir()
     result = identify_vault(root)
     assert isinstance(result, Ok)
-    metadata = os.stat(root)
+    metadata = root.stat()
     assert result.value.device == metadata.st_dev
     assert result.value.inode == metadata.st_ino
 

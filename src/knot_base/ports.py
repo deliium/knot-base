@@ -14,12 +14,10 @@ from knot_base.domain.changes import (
     ReviewRequest,
 )
 from knot_base.domain.identity import (
-    BlobKey,
     CacheKey,
     JobId,
     NoteId,
     Revision,
-    SourceId,
     VaultRelativePath,
 )
 from knot_base.domain.records import (

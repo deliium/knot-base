@@ -148,9 +148,12 @@ def check_source(source: str, module: str, *, is_package: bool = False) -> list[
                         mode = keyword.value.value
                 if isinstance(mode, str) and any(flag in mode for flag in "wax+"):
                     violations.append("raw filesystem write is not allowed")
-            if isinstance(node.func, ast.Attribute) and node.func.attr == "_issue":
-                if module != "knot_base.domain.changes":
-                    violations.append("permit minting is restricted to the changes module")
+            if (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr == "_issue"
+                and module != "knot_base.domain.changes"
+            ):
+                violations.append("permit minting is restricted to the changes module")
         elif isinstance(node, ast.Attribute) and node.attr in WRITE_FLAGS:
             violations.append(f"raw filesystem write flag is not allowed: {node.attr}")
 

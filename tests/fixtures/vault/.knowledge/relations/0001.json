@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "relation_id": "0001",
+  "from_note_id": "65f2f872-b9f1-4e31-81d1-51328562b089",
+  "to_note_id": "cb65b527-e1a0-4717-ad71-0791a24870eb",
+  "relation": "references",
+  "evidence": "Atlas.md links to Topics/Measurements.md#Calibration"
+}

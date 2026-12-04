@@ -1,0 +1,14 @@
+# Knot Base local configuration example.
+# Copy to $XDG_CONFIG_HOME/knot-base/config.toml (or ~/.config/knot-base/config.toml).
+# An absent file is normal. Unknown keys, wrong types and unsafe permissions fail.
+
+schema_version = 1
+
+# Optional absolute vault root. An explicit `kb doctor --vault PATH` overrides it.
+# [vault]
+# root = "/absolute/path/to/your/knot-base-vault"
+
+[network]
+# Local opt-in only. This performs no I/O and grants no model tools. Each future
+# provider request requires separate, explicit user consent.
+allow_remote = false

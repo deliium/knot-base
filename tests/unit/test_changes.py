@@ -75,12 +75,8 @@ def make_change(**overrides: object) -> ChangeSet:
 
 
 def test_golden_v1_operation_and_changeset_digests() -> None:
-    assert operation_digest(create()).value == (
-        "40aa24fcf5dea7469f67f28f43dd79e55634d63ef5ac67e124cbfaf62fea6c4c"
-    )
-    assert changeset_digest(make_change()).value == (
-        "5a220222eec3f1a9d906d906b715a907372cd8c907862b0a5a2d361d73f683e8"
-    )
+    assert operation_digest(create()).value == ("40aa24fcf5dea7469f67f28f43dd79e55634d63ef5ac67e124cbfaf62fea6c4c")
+    assert changeset_digest(make_change()).value == ("5a220222eec3f1a9d906d906b715a907372cd8c907862b0a5a2d361d73f683e8")
 
 
 def test_raw_bytes_change_the_digest() -> None:
@@ -103,9 +99,7 @@ def test_mapping_order_is_stable_but_operation_order_is_preserved() -> None:
 
     one = create("One.md", NOTE)
     two = create("Two.md", OTHER_NOTE)
-    assert changeset_digest(make_change(operations=(one, two))) != changeset_digest(
-        make_change(operations=(two, one))
-    )
+    assert changeset_digest(make_change(operations=(one, two))) != changeset_digest(make_change(operations=(two, one)))
 
 
 def test_omission_reason_is_part_of_the_reviewed_digest() -> None:
@@ -204,9 +198,7 @@ def test_note_replacement_requires_a_stable_identity_or_reviewed_migration() -> 
 
 def test_metadata_is_reserved_to_the_knowledge_directory() -> None:
     with pytest.raises(ValueError):
-        make_change(
-            operations=(PublishMetadata(target=VaultRelativePath("policy.json"), blob=blob(b"{}")),)
-        )
+        make_change(operations=(PublishMetadata(target=VaultRelativePath("policy.json"), blob=blob(b"{}")),))
     valid = make_change(
         operations=(PublishMetadata(target=VaultRelativePath(".knowledge/policy.json"), blob=blob(b"{}")),)
     )
@@ -217,13 +209,9 @@ def test_empty_sets_and_limits_are_enforced() -> None:
     with pytest.raises(ValueError):
         make_change(operations=())
     with pytest.raises(ValueError):
-        make_change(
-            operations=tuple(create(f"Note-{index}.md", NOTE) for index in range(1001))
-        )
+        make_change(operations=tuple(create(f"Note-{index}.md", NOTE) for index in range(1001)))
     with pytest.raises(ValueError):
-        make_change(
-            evidence_mappings=tuple(evidence_mapping() for _ in range(10001))
-        )
+        make_change(evidence_mappings=tuple(evidence_mapping() for _ in range(10001)))
 
 
 def test_manifest_size_limit_is_enforced() -> None:

@@ -1,0 +1,15 @@
+[Unit]
+Description=Knot Base local main verification
+Documentation=file:///absolute/path/to/operator/knot-base/README.md
+
+[Service]
+Type=oneshot
+# Install a reviewed copy of ci/check-main.sh outside the checkout and point
+# ExecStart at that absolute path. Do not execute a script from the live tree.
+Environment=KB_CHECKOUT=/absolute/path/to/knot-base
+Environment=KB_PLATFORM=linux-x86_64-cpython312
+Environment=KB_WHEELHOUSE=/absolute/path/to/wheelhouse
+Environment=KB_STATE=%h/.local/state/knot-base-ci
+ExecStart=/absolute/path/to/operator/check-main.sh
+Nice=10
+IOSchedulingClass=idle

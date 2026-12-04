@@ -30,12 +30,15 @@ def snapshot(root: Path) -> dict[str, str]:
 def invoke(args: list[str], home: Path) -> tuple[int, str, str]:
     stdout = io.StringIO()
     stderr = io.StringIO()
-    with mock.patch.dict(os.environ, {"HOME": str(home)}, clear=True):
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            try:
-                code = cli.main(args)
-            except SystemExit as exc:
-                code = int(exc.code or 0)
+    with (
+        mock.patch.dict(os.environ, {"HOME": str(home)}, clear=True),
+        contextlib.redirect_stdout(stdout),
+        contextlib.redirect_stderr(stderr),
+    ):
+        try:
+            code = cli.main(args)
+        except SystemExit as exc:
+            code = int(exc.code or 0)
     return code, stdout.getvalue(), stderr.getvalue()
 
 
@@ -138,8 +141,9 @@ def test_missing_vault_is_not_found(tmp_path: Path) -> None:
 
 
 def test_unsupported_platform_stops_before_config_read(tmp_path: Path) -> None:
-    with mock.patch("sys.platform", "win32"), mock.patch.object(
-        doctor_module, "load_settings", side_effect=AssertionError("config must not be read")
+    with (
+        mock.patch("sys.platform", "win32"),
+        mock.patch.object(doctor_module, "load_settings", side_effect=AssertionError("config must not be read")),
     ):
         code, stdout, _ = invoke(["doctor", "--json"], tmp_path)
     assert code == 3

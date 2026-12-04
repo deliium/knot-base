@@ -1,0 +1,72 @@
+{
+  "broken_links": [
+    "Broken Target"
+  ],
+  "files": {
+    ".gitattributes": {
+      "sha256": "705fd4d6451a31d36b3df7de96f83f30ac976c9b4a6d1e51671d8e2f33e2d0da",
+      "size": 8
+    },
+    ".knowledge/README.md": {
+      "sha256": "703ea16fa1f2b20b8be09004e978354111f7ec1b0f70f8be0bb8c6b74cdbe7c7",
+      "size": 985
+    },
+    ".knowledge/decisions/0001.json": {
+      "sha256": "33f5b12fe8c80b2db0b77a5fd3b341eebceaa67517a849e84ef3f2faabc02306",
+      "size": 276
+    },
+    ".knowledge/originals/sha256/6a1860f572f50b7297fa2d185ce052c9287d73ae2368a0bfee5b3d6fead64118": {
+      "sha256": "6a1860f572f50b7297fa2d185ce052c9287d73ae2368a0bfee5b3d6fead64118",
+      "size": 34
+    },
+    ".knowledge/policy.json": {
+      "sha256": "b14d32e97df3bed82b43a997ab0282c778dbccf833176e2bdaad1aba8c5cff47",
+      "size": 253
+    },
+    ".knowledge/relations/0001.json": {
+      "sha256": "c4e421e5d28bb406e05e4d0f9d5a2a7132b8fb3e9d9445c25748fc7a288dcb7a",
+      "size": 263
+    },
+    ".knowledge/sources/src-0001.json": {
+      "sha256": "5a54c429339fbe1851f891efb346a285201ec97b1ee50b9eed8cd904b64a5e9e",
+      "size": 796
+    },
+    "Atlas.md": {
+      "sha256": "95ed4e891547b6b05c8575491f984c3ab7585e7a5c9b634a21a7dac0e1d1e477",
+      "size": 946
+    },
+    "Topics/Measurements.md": {
+      "sha256": "9095595c845a2c2304d636bfd58e5e9493423ebd5cffe1066032f8062cbed9ec",
+      "size": 828
+    },
+    "assets/specimen.png": {
+      "sha256": "2aa4fa20701cdd6d8d56046069001186b5267e3ee7d0ef618ad2f4a683723e11",
+      "size": 68
+    }
+  },
+  "notes": {
+    "Atlas.md": "65f2f872-b9f1-4e31-81d1-51328562b089",
+    "Topics/Measurements.md": "cb65b527-e1a0-4717-ad71-0791a24870eb"
+  },
+  "originals": {
+    "src-0001": {
+      "digest": "sha256:6a1860f572f50b7297fa2d185ce052c9287d73ae2368a0bfee5b3d6fead64118",
+      "path": ".knowledge/originals/sha256/6a1860f572f50b7297fa2d185ce052c9287d73ae2368a0bfee5b3d6fead64118"
+    }
+  },
+  "preserved_structures": [
+    "table",
+    "escaped-pipe",
+    "image-embed",
+    "mermaid",
+    "code-fence",
+    "inline-formula",
+    "block-formula",
+    "callout",
+    "citation",
+    "unicode-heading",
+    "wikilink-alias",
+    "block-anchor"
+  ],
+  "schema_version": 1
+}

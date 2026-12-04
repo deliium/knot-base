@@ -10,12 +10,12 @@ from __future__ import annotations
 import os
 import stat
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import cast
 
 from knot_base.domain.identity import VaultRelativePath
-from knot_base.domain.results import Error, Err, Ok, Result, err
+from knot_base.domain.results import Err, Error, Ok, Result, err
 
 FileCheck = Callable[[os.stat_result], str | None]
 AfterPin = Callable[[], None]
@@ -35,10 +35,8 @@ def open_root(root: Path) -> Iterator[int]:
 
 def _close(descriptor: int | None) -> None:
     if descriptor is not None:
-        try:
+        with suppress(OSError):
             os.close(descriptor)
-        except OSError:
-            pass
 
 
 def _read_all(descriptor: int, limit: int) -> bytes:

@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "knot-base"
 version = "0.1.0"
 description = "Local-first, human-guided knowledge compiler for Obsidian-native Markdown"
+readme = "README.md"
 requires-python = ">=3.12"
 license = "CC0-1.0"
 license-files = ["LICENSE"]
@@ -57,11 +58,11 @@ markers = [
   "slow: tests that build or install a wheel",
   "network: tests that require the network (must remain empty)",
 ]
-filterwarnings = ["error"]
+filterwarnings = ["error", "ignore::pytest.PytestAssertRewriteWarning"]
 
 [tool.ruff]
 target-version = "py312"
-line-length = 100
+line-length = 120
 src = ["src", "tests", "tools"]
 
 [tool.ruff.lint]

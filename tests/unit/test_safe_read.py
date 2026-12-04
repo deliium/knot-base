@@ -131,9 +131,9 @@ def test_missing_procfs_fails_closed(tmp_path: Path) -> None:
 
 def test_descriptors_are_closed(tmp_path: Path) -> None:
     (tmp_path / "note.md").write_bytes(b"data")
-    before = len(os.listdir("/proc/self/fd"))
+    before = len(list(Path("/proc/self/fd").iterdir()))
     read(tmp_path, "note.md")
-    after = len(os.listdir("/proc/self/fd"))
+    after = len(list(Path("/proc/self/fd").iterdir()))
     assert after == before
 
 

@@ -58,7 +58,7 @@ class Replace:
     kind: Literal["replace"] = field(default="replace", init=False)
     artifact: ArtifactKind = "note"
     target: VaultRelativePath = field(default_factory=lambda: VaultRelativePath("placeholder"))
-    expected_hash: ContentHash = ContentHash("0" * 64)
+    expected_hash: ContentHash = field(default_factory=lambda: ContentHash("0" * 64))
     expected_note_id: NoteId | None = None
     blob: BlobRef = field(default_factory=lambda: BlobRef(BlobKey(""), ContentHash("0" * 64), 0))
     id_migration: IdMigration | None = None
@@ -77,7 +77,7 @@ class Move:
     kind: Literal["move"] = field(default="move", init=False)
     artifact: ArtifactKind = "note"
     source: VaultRelativePath = field(default_factory=lambda: VaultRelativePath("placeholder"))
-    source_hash: ContentHash = ContentHash("0" * 64)
+    source_hash: ContentHash = field(default_factory=lambda: ContentHash("0" * 64))
     source_note_id: NoteId | None = None
     target: VaultRelativePath = field(default_factory=lambda: VaultRelativePath("placeholder"))
 
@@ -91,7 +91,7 @@ class Archive:
     kind: Literal["archive"] = field(default="archive", init=False)
     artifact: ArtifactKind = "note"
     source: VaultRelativePath = field(default_factory=lambda: VaultRelativePath("placeholder"))
-    source_hash: ContentHash = ContentHash("0" * 64)
+    source_hash: ContentHash = field(default_factory=lambda: ContentHash("0" * 64))
     source_note_id: NoteId | None = None
     target: VaultRelativePath = field(default_factory=lambda: VaultRelativePath("placeholder"))
 
@@ -206,11 +206,17 @@ class ChangeSet:
                     if not operation.blob.key:
                         raise ValueError("create requires a staged blob")
                 if isinstance(operation, Replace):
-                    if operation.artifact == "note" and operation.expected_note_id is None and operation.id_migration is None:
+                    if (
+                        operation.artifact == "note"
+                        and operation.expected_note_id is None
+                        and operation.id_migration is None
+                    ):
                         raise ValueError("note replacement requires the expected stable id")
-                    if operation.id_migration is not None:
-                        if operation.expected_note_id != operation.id_migration.old_note_id:
-                            raise ValueError("replacement expected id must be the old migration id")
+                    if (
+                        operation.id_migration is not None
+                        and operation.expected_note_id != operation.id_migration.old_note_id
+                    ):
+                        raise ValueError("replacement expected id must be the old migration id")
                     if not operation.blob.key:
                         raise ValueError("replace requires a staged blob")
                 if isinstance(operation, PublishMetadata):
@@ -335,8 +341,7 @@ def _changeset_projection(change: ChangeSet) -> dict[str, object]:
         "operation_records": operations,
         "evidence_mappings": [_mapping_projection(mapping) for mapping in mappings],
         "issues": [
-            {"code": issue.code, "severity": issue.severity, "subject_ref": issue.subject_ref}
-            for issue in issues
+            {"code": issue.code, "severity": issue.severity, "subject_ref": issue.subject_ref} for issue in issues
         ],
     }
 

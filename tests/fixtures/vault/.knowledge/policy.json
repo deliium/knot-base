@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "policy": "preserve-evidence-and-original",
+  "summary": "Never silently summarize away tables, figures, code, formulas or citation context.",
+  "approval": "human-required",
+  "fixture_status": "synthetic-approved-example"
+}

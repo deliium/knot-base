@@ -35,6 +35,7 @@ from knot_base.domain.records import (
     Edge,
     EdgeCandidate,
     EmbeddingRequest,
+    Entry,
     GraphBatch,
     JobSpec,
     JobStatus,
@@ -43,7 +44,6 @@ from knot_base.domain.records import (
     LLMRequest,
     NoteSnapshot,
     ParsedDocument,
-    Entry,
     RetrievalQuery,
     SearchHit,
     SourceRef,
@@ -292,8 +292,7 @@ class FakeChangeApplier:
 
     def revision(self) -> Revision:
         entries = [
-            (VaultRelativePath(path), ContentHash.of_bytes(content))
-            for path, content in sorted(self.state.items())
+            (VaultRelativePath(path), ContentHash.of_bytes(content)) for path, content in sorted(self.state.items())
         ]
         return revision_digest(entries, "fake-vault")
 
@@ -338,12 +337,7 @@ class FakeChangeApplier:
                 if ContentHash.of_bytes(self.state.get(str(operation.target), b"")) != operation.expected_hash:
                     return err("STALE_REVISION")
                 self.state[str(operation.target)] = content
-            elif operation.kind == "move":
-                content = self.state.pop(str(operation.source), None)
-                if content is None:
-                    return err("NOT_FOUND")
-                self.state[str(operation.target)] = content
-            elif operation.kind == "archive":
+            elif operation.kind == "move" or operation.kind == "archive":
                 content = self.state.pop(str(operation.source), None)
                 if content is None:
                     return err("NOT_FOUND")

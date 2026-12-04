@@ -162,9 +162,9 @@ Only 01 is an actual plan ID in this repository. The numbers, ownership and edge
 
 ### Phase 4: Portable specimens and offline verification
 
-- [ ] Task 10: Build representative portable vault fixtures ([details](phase-04-fixtures-and-offline-ci.md#task-10-build-representative-portable-vault-fixtures)) (depends on 5, 9)
-- [ ] Task 11: Run reproducible network-isolated Linux CI ([details](phase-04-fixtures-and-offline-ci.md#task-11-run-reproducible-network-isolated-linux-ci)) (depends on 2, 3, 6, 9, 10)
-- [ ] Task 12: Publish usage and workflow documentation ([details](phase-04-fixtures-and-offline-ci.md#task-12-publish-usage-and-workflow-documentation)) (depends on 1, 6, 10, 11)
+- [x] Task 10: Build representative portable vault fixtures ([details](phase-04-fixtures-and-offline-ci.md#task-10-build-representative-portable-vault-fixtures)) (depends on 5, 9)
+- [x] Task 11: Run reproducible network-isolated Linux CI ([details](phase-04-fixtures-and-offline-ci.md#task-11-run-reproducible-network-isolated-linux-ci)) (depends on 2, 3, 6, 9, 10)
+- [x] Task 12: Publish usage and workflow documentation ([details](phase-04-fixtures-and-offline-ci.md#task-12-publish-usage-and-workflow-documentation)) (depends on 1, 6, 10, 11)
 
 ## Commit Plan
 

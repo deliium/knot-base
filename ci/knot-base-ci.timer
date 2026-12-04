@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the Knot Base local main verification every five minutes
+After=network-online.target
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Persistent=false
+Unit=knot-base-ci.service
+
+[Install]
+WantedBy=timers.target

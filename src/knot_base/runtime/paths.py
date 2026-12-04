@@ -52,7 +52,7 @@ def _usable_runtime(raw: str | None) -> Path | None:
         return None
     candidate = Path(raw)  # type: ignore[arg-type]
     try:
-        metadata = os.stat(candidate)
+        metadata = candidate.stat()
     except OSError:
         return None
     if not stat.S_ISDIR(metadata.st_mode):
@@ -101,7 +101,7 @@ def identify_vault(root: Path) -> Result[VaultIdentity]:
     if _symlink_in_path(root):
         return err("UNSAFE_PATH")
     try:
-        metadata = os.stat(root)
+        metadata = root.stat()
     except FileNotFoundError:
         return err("NOT_FOUND")
     except OSError:

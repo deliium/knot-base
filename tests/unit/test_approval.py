@@ -2,6 +2,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.fakes import (
+    FakeChangeApplier,
+    FakePermitVerifier,
+    FakeProposalStore,
+    FakeReviewGateway,
+)
+from tests.unit.test_changes import make_change
+
 from knot_base.application.workflow import apply_reviewed
 from knot_base.domain.changes import (
     ApplyPermit,
@@ -10,18 +18,10 @@ from knot_base.domain.changes import (
     ProposalVersion,
     ReviewDecision,
     TrustedSession,
-    changeset_digest,
     permission_scope,
 )
 from knot_base.domain.identity import ContentHash, ProposalId, Revision, VaultFingerprint
 from knot_base.domain.results import Err, Issue, Ok
-from tests.fakes import (
-    FakeChangeApplier,
-    FakePermitVerifier,
-    FakeProposalStore,
-    FakeReviewGateway,
-)
-from tests.unit.test_changes import make_change
 
 CHECKOUT = CheckoutBinding(VaultFingerprint.for_root(Path("/tmp/vault")), 41, 42)
 SESSION = TrustedSession(CHECKOUT, "session-challenge")
@@ -56,7 +56,7 @@ def setup(*, decision: bool = True, **overrides: object):  # type: ignore[no-unt
 
 
 def test_missing_decision_requires_approval() -> None:
-    change, version, store, _, verifier, applier = setup(decision=False)
+    _, version, store, _, verifier, applier = setup(decision=False)
     result = apply_reviewed(version, proposals=store, verifier=verifier, applier=applier, session=SESSION)
     assert isinstance(result, Err)
     assert result.error.code == "APPROVAL_REQUIRED"
@@ -174,7 +174,7 @@ def test_substituted_root_with_same_fingerprint_is_invalid() -> None:
 
 
 def test_valid_approval_mutates_once_and_cannot_be_replayed() -> None:
-    change, version, store, _, verifier, applier = setup()
+    _, version, store, _, verifier, applier = setup()
     result = apply_reviewed(version, proposals=store, verifier=verifier, applier=applier, session=SESSION)
     assert isinstance(result, Ok)
     assert result.value.status == "applied"
@@ -187,7 +187,7 @@ def test_valid_approval_mutates_once_and_cannot_be_replayed() -> None:
 
 
 def test_already_applied_is_lookup_only_while_state_matches() -> None:
-    change, version, store, _, verifier, applier = setup()
+    change, version, _, _, verifier, applier = setup()
     request = ApplyRequest(
         version=version,
         change_digest=version.digest,
@@ -212,7 +212,7 @@ def test_already_applied_is_lookup_only_while_state_matches() -> None:
 
 
 def test_foreign_permit_is_rejected() -> None:
-    change, version, _, _, verifier, applier = setup()
+    change, version, _, _, _, applier = setup()
     request = ApplyRequest(
         version=version,
         change_digest=version.digest,
@@ -228,7 +228,7 @@ def test_foreign_permit_is_rejected() -> None:
 
 
 def test_busy_and_recovery_propagate_without_retry() -> None:
-    change, version, store, _, verifier, applier = setup()
+    _, version, store, _, verifier, applier = setup()
     applier.busy = True
     busy = apply_reviewed(version, proposals=store, verifier=verifier, applier=applier, session=SESSION)
     assert isinstance(busy, Err)
@@ -244,7 +244,7 @@ def test_busy_and_recovery_propagate_without_retry() -> None:
 
 
 def test_blocking_issue_blocks_apply() -> None:
-    change, version, store, _, verifier, applier = setup(issues=(Issue("LOSSY", "blocking", "Out.md"),))
+    _, version, store, _, verifier, applier = setup(issues=(Issue("LOSSY", "blocking", "Out.md"),))
     result = apply_reviewed(version, proposals=store, verifier=verifier, applier=applier, session=SESSION)
     assert isinstance(result, Err)
     assert result.error.code == "APPROVAL_INVALID"

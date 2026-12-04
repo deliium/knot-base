@@ -3,6 +3,16 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+from tests.conftest import file_hashes
+from tests.fakes import (
+    FakeChangeApplier,
+    FakeDocumentParser,
+    FakeGraphRepository,
+    FakePermitVerifier,
+    FakeProposalStore,
+    FakeReviewGateway,
+)
+
 from knot_base.application.workflow import apply_reviewed
 from knot_base.domain.changes import (
     ChangeSet,
@@ -31,24 +41,14 @@ from knot_base.domain.records import (
     EvidenceRef,
     GraphBatch,
     ParsedDocument,
+    SectionLabel,
     SourceRef,
 )
-from knot_base.domain.results import Err, Ok
-from tests.fakes import (
-    FakeChangeApplier,
-    FakeDocumentParser,
-    FakeGraphRepository,
-    FakePermitVerifier,
-    FakeProposalStore,
-    FakeReviewGateway,
-)
+from knot_base.domain.results import Err, Issue, Ok
 
 NOTE_ID = NoteId.parse("65f2f872-b9f1-4e31-81d1-51328562b089")
 SOURCE_BYTES = b"# Evidence\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
-COMPILED_BYTES = (
-    b"---\nid: 65f2f872-b9f1-4e31-81d1-51328562b089\n---\n"
-    b"# Evidence\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
-)
+COMPILED_BYTES = b"---\nid: 65f2f872-b9f1-4e31-81d1-51328562b089\n---\n# Evidence\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
 GIT_HEAD = "d2137a6" + "0" * 33
 
 
@@ -196,3 +196,91 @@ def test_adapters_have_no_io_write_route(tmp_path: Path) -> None:
         assert not hasattr(adapter, "write")
         assert not hasattr(adapter, "write_text")
     assert isinstance(applier.state, dict)
+
+
+def test_rich_specimen_flow_preserves_attachment_table_diagram_and_citation(
+    fixture_vault: Path,
+) -> None:
+    atlas = fixture_vault / "Atlas.md"
+    content = atlas.read_bytes()
+    before = file_hashes(fixture_vault)
+    digest = ContentHash.of_bytes(content)
+    blob = BlobRef(BlobKey("blob-rich"), digest, len(content))
+    new_note = NoteId.parse("22222222-2222-4222-8222-222222222222")
+    change = ChangeSet(
+        schema_version=1,
+        proposal_id=ProposalId("proposal-rich"),
+        revision_number=1,
+        base_revision=Revision("fixture-base"),
+        git_head=GIT_HEAD,
+        policy_digest=ContentHash.of_bytes(b"fixture-policy"),
+        operations=(
+            Create(
+                artifact="note",
+                target=VaultRelativePath("Topics/Split.md"),
+                blob=blob,
+                note_id=new_note,
+            ),
+        ),
+        evidence_mappings=tuple(
+            EvidenceMapping(
+                evidence=EvidenceRef(SourceId("src-0001"), digest, SectionLabel(label)),
+                output_path=VaultRelativePath("Topics/Split.md"),
+                output_locator=SectionLabel(label),
+                disposition="preserved",
+            )
+            for label in ("table", "image-embed", "mermaid", "citation", "block-formula")
+        ),
+    )
+    store = FakeProposalStore()
+    version_result = store.save_draft(change)
+    assert isinstance(version_result, Ok)
+    gateway = FakeReviewGateway()
+    checkout = CheckoutBinding(VaultFingerprint.for_root(fixture_vault), 1, 2)
+    verifier = FakePermitVerifier(gateway)
+    applier = FakeChangeApplier(checkout, verifier, {"blob-rich": content})
+    session = TrustedSession(checkout, "rich-session")
+    gateway.record(
+        ReviewDecision(
+            approved=True,
+            version=version_result.value,
+            change_digest=version_result.value.digest,
+            permission_scope=permission_scope(change),
+            checkout=checkout,
+            session_challenge=session.session_challenge,
+            reviewer="operator",
+        )
+    )
+    result = apply_reviewed(
+        version_result.value,
+        proposals=store,
+        verifier=verifier,
+        applier=applier,
+        session=session,
+    )
+    assert isinstance(result, Ok)
+    assert applier.state == {"Topics/Split.md": content}
+    assert file_hashes(fixture_vault) == before
+
+
+def test_legacy_fixtures_map_to_fake_issue_codes() -> None:
+    legacy = Path(__file__).parents[1] / "fixtures" / "legacy"
+
+    def issues_for(path: Path) -> list[Issue]:
+        text = path.read_text(encoding="utf-8")
+        if "id:" not in text:
+            return [Issue("IDENTITY_MISSING", "blocking", path.name)]
+        identifier = next(line.split(":", 1)[1].strip() for line in text.splitlines() if line.startswith("id:"))
+        if len(identifier) != 36:
+            return [Issue("IDENTITY_NON_UUID", "blocking", path.name)]
+        return []
+
+    assert issues_for(legacy / "MissingId.md")[0].code == "IDENTITY_MISSING"
+    assert issues_for(legacy / "NonUuid.md")[0].code == "IDENTITY_NON_UUID"
+    duplicates = {
+        line.split(":", 1)[1].strip()
+        for name in ("DuplicateA.md", "DuplicateB.md")
+        for line in (legacy / name).read_text(encoding="utf-8").splitlines()
+        if line.startswith("id:")
+    }
+    assert len(duplicates) == 1
