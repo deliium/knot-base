@@ -156,9 +156,9 @@ Only 01 is an actual plan ID in this repository. The numbers, ownership and edge
 
 ### Phase 3: Provider and approval contracts
 
-- [ ] Task 7: Define typed records and provider ports ([details](phase-03-provider-and-approval-contracts.md#task-7-define-typed-records-and-provider-ports)) (depends on 4, 5, 6)
-- [ ] Task 8: Define immutable changes and the approval seam ([details](phase-03-provider-and-approval-contracts.md#task-8-define-immutable-changes-and-the-approval-seam)) (depends on 7)
-- [ ] Task 9: Enforce boundaries and exercise a fake compiler flow ([details](phase-03-provider-and-approval-contracts.md#task-9-enforce-boundaries-and-exercise-a-fake-compiler-flow)) (depends on 7, 8)
+- [x] Task 7: Define typed records and provider ports ([details](phase-03-provider-and-approval-contracts.md#task-7-define-typed-records-and-provider-ports)) (depends on 4, 5, 6)
+- [x] Task 8: Define immutable changes and the approval seam ([details](phase-03-provider-and-approval-contracts.md#task-8-define-immutable-changes-and-the-approval-seam)) (depends on 7)
+- [x] Task 9: Enforce boundaries and exercise a fake compiler flow ([details](phase-03-provider-and-approval-contracts.md#task-9-enforce-boundaries-and-exercise-a-fake-compiler-flow)) (depends on 7, 8)
 
 ### Phase 4: Portable specimens and offline verification
 
