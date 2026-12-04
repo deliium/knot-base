@@ -91,6 +91,16 @@ mypy, SlipCover + pytest, verifies the installed origin/RECORD/entry point, chec
 `pip check`, and runs the fresh-runtime CLI smoke. A network namespace is a required
 prerequisite; the script fails if it is absent.
 
+Runner environment variables:
+
+- `KB_PYTHON` — qualified interpreter used for bootstrap/CI (default `python3`).
+- `KB_WHEELHOUSE` — absolute operator-provisioned wheelhouse (CI argument).
+- `KB_PLATFORM` — qualified platform key (CI argument and `/aif-implement`/CI metadata).
+- `KB_WHEEL` — optional prebuilt wheel for the installed-CLI smoke test.
+- `KB_EXPECT_NETNS=1` — asserts the runner sees only loopback interfaces.
+- `KB_CHECKOUT`, `KB_STATE` — checkout and operator state directory for
+  `ci/check-main.sh`; state is never committed.
+
 `ci/check-main.sh` is a template for a local systemd timer. Install a reviewed copy
 outside the checkout, set `KB_CHECKOUT`, `KB_PLATFORM`, `KB_WHEELHOUSE` and `KB_STATE`,
 and point `ExecStart` at the copy. It validates `main`, exports the exact commit with

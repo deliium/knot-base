@@ -9,7 +9,6 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from knot_base.domain.identity import (
-    BlobKey,
     ContentHash,
     NoteId,
     ProposalId,
@@ -38,12 +37,12 @@ class IdMigration:
             raise ValueError("id migration must change the note id")
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Create:
     kind: Literal["create"] = field(default="create", init=False)
     artifact: ArtifactKind = "note"
-    target: VaultRelativePath = field(default_factory=lambda: VaultRelativePath("placeholder"))
-    blob: BlobRef = field(default_factory=lambda: BlobRef(BlobKey(""), ContentHash("0" * 64), 0))
+    target: VaultRelativePath
+    blob: BlobRef
     note_id: NoteId | None = None
 
     def __post_init__(self) -> None:
@@ -53,14 +52,14 @@ class Create:
             raise ValueError("create requires a staged blob")
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Replace:
     kind: Literal["replace"] = field(default="replace", init=False)
     artifact: ArtifactKind = "note"
-    target: VaultRelativePath = field(default_factory=lambda: VaultRelativePath("placeholder"))
-    expected_hash: ContentHash = field(default_factory=lambda: ContentHash("0" * 64))
+    target: VaultRelativePath
+    expected_hash: ContentHash
     expected_note_id: NoteId | None = None
-    blob: BlobRef = field(default_factory=lambda: BlobRef(BlobKey(""), ContentHash("0" * 64), 0))
+    blob: BlobRef
     id_migration: IdMigration | None = None
 
     def __post_init__(self) -> None:
@@ -72,41 +71,41 @@ class Replace:
             raise ValueError("replace requires a staged blob")
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Move:
     kind: Literal["move"] = field(default="move", init=False)
     artifact: ArtifactKind = "note"
-    source: VaultRelativePath = field(default_factory=lambda: VaultRelativePath("placeholder"))
-    source_hash: ContentHash = field(default_factory=lambda: ContentHash("0" * 64))
+    source: VaultRelativePath
+    source_hash: ContentHash
     source_note_id: NoteId | None = None
-    target: VaultRelativePath = field(default_factory=lambda: VaultRelativePath("placeholder"))
+    target: VaultRelativePath
 
     def __post_init__(self) -> None:
         if self.artifact == "note" and self.source_note_id is None:
             raise ValueError("note moves require a stable note id")
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Archive:
     kind: Literal["archive"] = field(default="archive", init=False)
     artifact: ArtifactKind = "note"
-    source: VaultRelativePath = field(default_factory=lambda: VaultRelativePath("placeholder"))
-    source_hash: ContentHash = field(default_factory=lambda: ContentHash("0" * 64))
+    source: VaultRelativePath
+    source_hash: ContentHash
     source_note_id: NoteId | None = None
-    target: VaultRelativePath = field(default_factory=lambda: VaultRelativePath("placeholder"))
+    target: VaultRelativePath
 
     def __post_init__(self) -> None:
         if self.artifact == "note" and self.source_note_id is None:
             raise ValueError("note archives require a stable note id")
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class PublishMetadata:
     kind: Literal["publish_metadata"] = field(default="publish_metadata", init=False)
     artifact: Literal["metadata"] = "metadata"
-    target: VaultRelativePath = field(default_factory=lambda: VaultRelativePath(".knowledge/policy.json"))
+    target: VaultRelativePath
     expected_hash: ContentHash | None = None
-    blob: BlobRef = field(default_factory=lambda: BlobRef(BlobKey(""), ContentHash("0" * 64), 0))
+    blob: BlobRef
 
     def __post_init__(self) -> None:
         if not self.target.value.startswith(".knowledge/"):
