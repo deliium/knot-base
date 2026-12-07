@@ -7,6 +7,11 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from hypothesis import settings as hypothesis_settings
+
+# Property tests must be reproducible in CI and must not persist example databases.
+hypothesis_settings.register_profile("knot-base-deterministic", derandomize=True, database=None)
+hypothesis_settings.load_profile("knot-base-deterministic")
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "vault"
 MANIFEST_PATH = Path(__file__).parent / "fixtures" / "vault-manifest.json"

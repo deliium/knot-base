@@ -45,6 +45,10 @@ tools/bootstrap-offline.sh linux-x86_64-cpython312 /absolute/path/to/wheelhouse 
 .venv/bin/kb doctor --json
 ```
 
+Expected: `--help` exits `0`, `version` prints `0.1.0`, and `doctor --json` prints one
+object with `"ok": true` and exits `0`. All three commands work without network access
+and without a configured vault.
+
 `tools/bootstrap-offline.sh` runs the license/hash gate before any install, uses only
 the staged local copies and emits an SPDX inventory when `--sbom` is supplied. No
 network access is required after the wheelhouse exists.

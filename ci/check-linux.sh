@@ -24,6 +24,8 @@ export TZ=UTC
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-315532800}
 export PYTHONNOUSERSITE=1
 export PIP_CONFIG_FILE=/dev/null
+export KB_EXPECT_INSTALLED=1
+export KB_EXPECT_SQLITE_ABSENT=${KB_EXPECT_SQLITE_ABSENT:-1}
 unset PYTHONPATH PYTHONHOME PIP_INDEX_URL PIP_EXTRA_INDEX_URL PIP_TRUSTED_HOST
 
 python=${KB_PYTHON:-python3}
@@ -59,6 +61,17 @@ venv="$scratch/venv"
 
 bash "$root/tools/bootstrap-offline.sh" "$platform" "$wheelhouse" "$venv" --sbom "$dist/dependencies.spdx.json"
 
+if [ "$KB_EXPECT_SQLITE_ABSENT" = "1" ]; then
+  "$venv/bin/python" - <<'PY'
+import importlib.util
+import sys
+
+if importlib.util.find_spec("sqlite3") is not None:
+    print("ERROR [CI] qualified interpreter must not expose sqlite3", file=sys.stderr)
+    raise SystemExit(1)
+PY
+fi
+
 "$venv/bin/python" -m build --no-isolation --outdir "$dist" "$root"
 wheel=$(find "$dist" -maxdepth 1 -name 'knot_base-*.whl' -print -quit)
 if [ -z "$wheel" ]; then
@@ -81,6 +94,16 @@ KB_WHEEL="$wheel" KB_EXPECT_NETNS=1 "$venv/bin/python" -m slipcover \
   --json \
   --out "$dist/coverage.json" \
   -m pytest -q "$root/tests"
+
+"$venv/bin/python" - "$dist/coverage.json" <<'PY'
+import json
+import sys
+
+summary = json.load(open(sys.argv[1], encoding="utf-8"))["summary"]
+if summary["covered_lines"] <= 0 or summary["covered_branches"] <= 0:
+    print("ERROR [CI] coverage data is empty", file=sys.stderr)
+    raise SystemExit(1)
+PY
 
 "$venv/bin/python" - "$pkgdir" <<'PY'
 import base64

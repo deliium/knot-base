@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 
 import pytest
@@ -164,3 +165,22 @@ def test_installed_wheel_is_clean_offline_and_uses_the_entry_point(tmp_path: Pat
             env=env,
         )
         assert interfaces.stdout.strip() == "lo", interfaces.stdout
+
+
+def test_pytest_process_uses_the_installed_package_in_ci() -> None:
+    if os.environ.get("KB_EXPECT_INSTALLED") != "1":
+        pytest.skip("installed-wheel CI assertion only")
+    import knot_base
+
+    module = Path(knot_base.__file__).resolve()
+    purelib = Path(sysconfig.get_paths()["purelib"]).resolve()
+    assert module.is_relative_to(purelib), (module, purelib)
+    assert not module.is_relative_to(ROOT), module
+
+
+def test_qualified_run_has_no_sqlite_when_required() -> None:
+    if os.environ.get("KB_EXPECT_SQLITE_ABSENT") != "1":
+        pytest.skip("qualified no-SQLite interpreter only")
+    import importlib.util
+
+    assert importlib.util.find_spec("sqlite3") is None

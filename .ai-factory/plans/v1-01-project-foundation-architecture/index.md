@@ -5,7 +5,7 @@ Mode: ultra
 Branch: main
 Created: 2026-12-04
 Baseline: `d2137a6` (`Initial commit`)
-Status: planning complete; implementation and release gates below
+Status: planning complete; Tasks 1–12 implemented and verified; HHKR retrofit Tasks 13–18 amended and implemented
 
 ## Original Request
 
@@ -40,6 +40,17 @@ Planning instructions:
 - Default preferences unless repo/project rules explicitly require stricter settings: tests=yes (failure, property-based and integration tests where relevant); logging=verbose development logs but redacted; docs=yes; incremental commits on `main` during eventual implementation; methodology=TDD for security-critical code, otherwise explicit tests and deterministic behavior; ask no redundant questions when these defaults answer them.
 - Clearly enumerate dependencies on earlier numbered v1 plans and verification gates; do not duplicate or silently reimplement their work. If previous plan is missing/incomplete, label a preflight blocker and limit this plan to design, rather than claiming implementation readiness.
 - Every phase must specify affected modules/files, data contracts, ordering, edge cases, error handling, acceptance tests, Linux commands, licensing checks, performance and security boundaries. List **in scope**, **out of scope**, risks, definition of done, and a small offline demonstration.
+
+## Retrofit Amendment (2026-12-07)
+
+Tasks 1–12 remain complete and verified. A follow-up audit against the HHKR
+requirements found missing foundation contracts for note-versus-structure identity,
+document hierarchy, derived index invalidation, grounded retrieval, context budgets,
+adaptive L0–L3 policy and provider metadata. Tasks 13–18 add only those contracts,
+tests, and documentation. They do **not** implement Markdown parsing/tree building
+(v1-02), graph extraction (v1-03), HHKR retrieval/context execution (v1-04), the
+compiler (v1-05), the production writer (v1-06), evaluation (v1-07) or sync/release
+(v1-08). No canonical vault bytes are written.
 
 ## Goal
 Establish a minimal, executable and testable architecture for Knot Base from a new/unknown repository. Provide stable interfaces and repository conventions so all seven later plans can be implemented without incompatible assumptions. This is an infrastructure plan, not a placeholder document-only phase.
@@ -113,7 +124,7 @@ Only 01 is an actual plan ID in this repository. The numbers, ownership and edge
 | Slot | Depends on | Owns and must verify before downstream use |
 |---|---|---|
 | **01 — `v1-01-project-foundation-architecture`** | None | Qualified offline package/CLI, typed ports, guarded read, approval contract proof, fixture and ADRs. Verify Tasks 1–12. |
-| **02 — Vault identity and Obsidian format** | 01 | Read-only vault inventory, lossless Markdown/metadata and ID diagnostics/migration drafts; test malformed/duplicate IDs, Unicode and unchanged rich bytes; no apply. |
+| **02 — `v1-02-vault-source-ingestion` (Vault identity and Obsidian format)** | 01 | Read-only vault inventory, lossless Markdown/metadata and ID diagnostics/migration drafts; test malformed/duplicate IDs, Unicode and unchanged rich bytes; no apply. |
 | **03 — Sources and parsing** | 01, 02 | Local stage, bounded inert parsers, assets, provenance and source/locator contracts; verify unsafe/oversized inputs can't execute, fetch or overwrite; only proposes archive operations. |
 | **04 — Compiler and proposals** | 02, 03 (01 transitively) | Offline analysis, preservation/evidence mapping and typed restructure/link drafts; verify no mutation and reviewable changes over rich specimens. |
 | **05 — Review, apply and recovery** | 02, 03, 04 (01 transitively) | Trusted human confirmation and sole production writer for all canonical operations; verify stale/collision/escape cases, recovery fault tests, original retention and exact authorization. Local journal may use approved filesystem primitives without SQLite. |
@@ -123,7 +134,7 @@ Only 01 is an actual plan ID in this repository. The numbers, ownership and edge
 
 ## Scope
 
-- **In scope:** executable Linux foundation; CI and FOSS qualification; requirements, architectural decisions and reviewable threat model; typed ports, deterministic values and fail-closed composition; XDG config, guarded reads and fixture-driven local Git emulation.
+- **In scope:** executable Linux foundation; CI and FOSS qualification; requirements, architectural decisions and reviewable threat model; typed ports, deterministic values and fail-closed composition; XDG config, guarded reads and fixture-driven local Git emulation; HHKR foundation contracts (note/structure identity, document tree, derived indexes, grounded retrieval, context budgets, adaptive levels, provider metadata).
 - **Out of scope:** source conversion/extraction, actual canonical mutations or migration, SQLite/FTS5 adapter, embeddings, GraphRAG, plugin or other UI, hosted service or distributed runtime, proprietary components, production Git sync or optional private Git backend.
 
 ## Phase Index
@@ -132,6 +143,7 @@ Only 01 is an actual plan ID in this repository. The numbers, ownership and edge
 2. [Phase 2: Linux runtime discovery and diagnostics](phase-02-linux-runtime.md) — Tasks 4–6
 3. [Phase 3: Provider and approval contracts](phase-03-provider-and-approval-contracts.md) — Tasks 7–9
 4. [Phase 4: Portable specimens and offline verification](phase-04-fixtures-and-offline-ci.md) — Tasks 10–12
+5. [Phase 5: HHKR foundation contracts](phase-05-hhkr-foundation-contracts.md) — Tasks 13–18
 
 ## Cross-Phase Dependencies
 
@@ -139,6 +151,7 @@ Only 01 is an actual plan ID in this repository. The numbers, ownership and edge
 - Task 4 depends on Task 3's package layout. Task 5 uses Task 4's result types; Task 6 depends on Tasks 3–5 for entry point, diagnostics and safe discovery.
 - Task 7 follows Task 6's runtime checkpoint and uses Tasks 4–5 for shared types; it introduces the independent ports, identity tests and initial type-checking fakes. Task 8 consumes these to define the approval and ChangeSet-dependent ports with their types. Task 9 extends the fakes and enforces the composed authority boundaries.
 - Task 10 extends Task 9's tests over real specimen bytes and uses Task 5's checkout identity isolation. Task 11 uses Tasks 2, 3, 6, 9 and 10 to verify qualified artifacts, wheel, CLI, boundary and fixtures together. Task 12 depends on Tasks 1, 6, 10 and 11 for policy, observed CLI, fixture and verified commands.
+- Task 13 (structure) depends on Tasks 5 and 7 for `NoteId`, hashes and paths. Task 14 (index fingerprints and protocols) depends on Task 13. Task 15 (retrieval/escalation) depends on Tasks 13 and 14. Task 16 (context) depends on Tasks 13–15. Task 17 (provider metadata and ADR) depends on Tasks 7, 14 and 15. Task 18 (verification) depends on Tasks 13–17 and re-runs Tasks 2, 11 and 12 gates without adding dependencies.
 
 ## Tasks
 
@@ -166,12 +179,22 @@ Only 01 is an actual plan ID in this repository. The numbers, ownership and edge
 - [x] Task 11: Run reproducible network-isolated Linux CI ([details](phase-04-fixtures-and-offline-ci.md#task-11-run-reproducible-network-isolated-linux-ci)) (depends on 2, 3, 6, 9, 10)
 - [x] Task 12: Publish usage and workflow documentation ([details](phase-04-fixtures-and-offline-ci.md#task-12-publish-usage-and-workflow-documentation)) (depends on 1, 6, 10, 11)
 
+### Phase 5: HHKR foundation contracts (retrofit)
+
+- [x] Task 13: Define canonical-note versus structural-node identity and document tree contracts ([details](phase-05-hhkr-foundation-contracts.md#task-13-define-canonical-note-versus-structural-node-identity-and-document-tree-contracts)) (depends on 5, 7)
+- [x] Task 14: Define derived index protocols and invalidation fingerprints ([details](phase-05-hhkr-foundation-contracts.md#task-14-define-derived-index-protocols-and-invalidation-fingerprints)) (depends on 13)
+- [x] Task 15: Define grounded retrieval results and adaptive L0–L3 policy ([details](phase-05-hhkr-foundation-contracts.md#task-15-define-grounded-retrieval-results-and-adaptive-l0l3-policy)) (depends on 13, 14)
+- [x] Task 16: Define context budget, expansion limits and deduplication contracts ([details](phase-05-hhkr-foundation-contracts.md#task-16-define-context-budget-expansion-limits-and-deduplication-contracts)) (depends on 13, 14, 15)
+- [x] Task 17: Record provider metadata boundaries and the HHKR ADR ([details](phase-05-hhkr-foundation-contracts.md#task-17-record-provider-metadata-boundaries-and-the-hhkr-adr)) (depends on 7, 14, 15)
+- [x] Task 18: Reconcile HHKR foundation verification and downstream handoff ([details](phase-05-hhkr-foundation-contracts.md#task-18-reconcile-hhkr-foundation-verification-and-downstream-handoff)) (depends on 13–17)
+
 ## Commit Plan
 
 - **Commit 1** (Tasks 1–3): `feat: establish architecture and bootstrap the offline CLI`
 - **Commit 2** (Tasks 4–6): `feat: add isolated Linux runtime diagnostics`
 - **Commit 3** (Tasks 7–9): `feat: define compiler ports and enforce approval boundaries`
 - **Commit 4** (Tasks 10–12): `test: qualify the foundation with offline Linux CI and vault fixtures`
+- **Retrofit Commit 5** (Tasks 13–18): `feat: define HHKR retrieval foundation contracts`
 
 ## Risks and Guardrails
 
@@ -180,6 +203,39 @@ Only 01 is an actual plan ID in this repository. The numbers, ownership and edge
 - **Premature platform/dependency expansion:** no "latest" installs or unmeasured parser/model adoption; use bounded local work, exact closure evidence and small fixture-first verification.
 - **Roadmap drift:** seven provisional slots must be reconciled against real plan artifacts before downstream execution; protect the settled foundation contracts.
 
+## Retrofit Verification Evidence (2026-12-07)
+
+- `python -m pytest -q` → 185 passed, 2 skipped (the two skips are the CI-only installed-origin and no-SQLite assertions; offline, `TMPDIR=/tmp/opencode/pytest-tmp`).
+- `python -m ruff check src tests tools` → passed; `ruff format --check` → 52 files formatted.
+- `python -m mypy` → no issues in 22 source files.
+- `python -m build --no-isolation --outdir /tmp/opencode/dist-v1-01` → wheel and sdist built.
+- `kb --help` → 0; `kb version` → `0.1.0`; `kb --version` → `0.1.0`; `kb doctor --json` → 0 with optional capabilities skipped.
+- `git diff --check` → 0; `git symbolic-ref --short HEAD` → `main`.
+- `tools/check_dependencies.py --phase installed --platform linux-x86_64-cpython312` → NOT RUN as a qualified gate: the developer venv reports pre-existing `pip` version drift and an unapproved `PyYAML` extra. No dependency was added or changed by this retrofit; the operator-provisioned wheelhouse is required for the real artifacts/installed gate.
+- The `unshare`/systemd CI demonstration was not run in this environment; run it with the qualified wheelhouse before release evidence.
+- Post-verify remediation: deterministic Hypothesis profile, installed-gate dependency-closure comparison, `kb --version` `INSTALL_INVALID` fallback, CI in-process installed-origin/coverage/non-SQLite assertions, and the v1-02 handoff were added.
+
+## Downstream Handoff
+
+- **Next planning command:** `/aif-plan v1-02-vault-source-ingestion`
+- **Scope:** read-only vault inventory, lossless Markdown/metadata, UUID diagnostics and
+  reviewed migration drafts; no canonical apply. The slot is titled "Vault identity and
+  Obsidian format" in the dependency graph.
+- **Preflight:** verify Tasks 1–18, then re-run the qualified gates before implementation:
+  - `tools/check_dependencies.py --phase artifacts --platform linux-x86_64-cpython312 --wheelhouse "$KB_WHEELHOUSE"`
+  - `unshare --user --map-root-user --net -- bash ci/check-linux.sh "$KB_PLATFORM" "$KB_WHEELHOUSE"`
+
+| Retrofit requirement | Status | Evidence |
+|---|---|---|
+| Canonical note versus structural-node identity | PASS | `NoteId`/`StructuralNodeId`; `tests/unit/test_identity.py`, `test_structure.py` |
+| Document tree, spans and UTF-8/CRLF fidelity | PASS | `DocumentTree`, `SourceSpan`, `detect_newline_style`; `test_structure.py` |
+| Derived index protocols and invalidation | PASS | `IndexFingerprint`, index Protocols; `test_indexes.py` |
+| Grounded retrieval and explicit abstention | PASS | `RetrievalCandidate`/`RetrievalResult`; `test_retrieval_contracts.py` |
+| Context budgets, expansion and deduplication | PASS | `ContextBudget`/`ContextBundle`; `test_context_contracts.py` |
+| Provider metadata and optional boundaries | PASS | `EmbeddingModelInfo`, `ProviderManifest`; `test_provider_metadata.py` |
+| No canonical writer reachable from retrieval/parser | PASS | `tests/architecture/test_write_boundary.py`, `test_retrieval_boundaries.py` |
+| Qualified dependency and network-isolated CI gates | NOT RUN | Current venv has `pip` drift and an unapproved `PyYAML` extra; wheelhouse and namespace demonstration remain operator steps |
+
 ## Definition of Done
 
 - Offline installed wheel passes help, version and doctor in a fresh Linux venv; installed module origin is verified, and Linux CI, lint, strict types, unit/property/integration/architecture tests and coverage gates pass on the qualified profiles. Scheduled results are tied to a specific archived `main` commit.
@@ -187,6 +243,7 @@ Only 01 is an actual plan ID in this repository. The numbers, ownership and edge
 - Exact-artifact SPDX inventory and compatibility evidence exist for the qualified closure; unresolved dependencies fail the gate. SQLite/release decisions remain visible where applicable.
 - Canned source-to-approval-to-index demonstration runs offline over the vault fixture, leaves its bytes unchanged, and proves gate enforcement. Direct vault writes and later business logic are absent from the foundation deliverable.
 - Documentation checkpoint is satisfied. Git remains enabled on `main`, with only local implementation commits if subsequently authorized.
+- HHKR foundation contracts are documented in ADR 0006 and implemented as pure domain values/Protocols; L0/L1 work without an LLM, optional L2/L3 are gated, and v1-02 can build the AST/tree without another foundation rewrite.
 
 ## Offline Demonstration
 

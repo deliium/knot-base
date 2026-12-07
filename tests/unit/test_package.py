@@ -20,6 +20,16 @@ def test_version_command_prints_one_line() -> None:
     assert out.getvalue().strip() == importlib.metadata.version("knot-base")
 
 
+def test_version_flag_without_metadata_reports_install_invalid(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(cli, "distribution_version", lambda: None)
+    out = io.StringIO()
+    err = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        assert cli.main(["--version"]) == 1
+    assert out.getvalue() == ""
+    assert "INSTALL_INVALID" in err.getvalue()
+
+
 def test_help_lists_program_and_commands() -> None:
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):

@@ -244,10 +244,17 @@ class ArtifactGateTests(unittest.TestCase):
 
 
 class FakeDistribution:
-    def __init__(self, name: str, version: str, files: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self,
+        name: str,
+        version: str,
+        files: tuple[str, ...] = (),
+        requires: tuple[str, ...] = (),
+    ) -> None:
         self.metadata = {"Name": name}
         self.version = version
         self.files = [importlib.metadata.PackagePath(item) for item in files]
+        self.requires = list(requires)
 
     def locate_file(self, path: importlib.metadata.PackagePath) -> Path:
         return ROOT / str(path)
@@ -265,6 +272,30 @@ class InstalledGateTests(unittest.TestCase):
         with mock.patch("importlib.metadata.distributions", return_value=fake):
             codes = {issue.code for issue in gate.check_installed("linux-test", PLATFORMS, lock, ledger)}
         self.assertIn("INSTALLED_EXTRA", codes)
+
+    def test_installed_parent_drift_is_rejected(self) -> None:
+        ledger = {
+            "schema_version": 1,
+            "platform": "linux-test",
+            "artifacts": [
+                record("alpha", "1.0", "a" * 64, requires=["beta>=2"]),
+                record("beta", "2.0", "b" * 64),
+                record("gamma", "1.0", "c" * 64),
+            ],
+        }
+        lock = {
+            "alpha": gate.LockEntry("alpha", "1.0", "a" * 64),
+            "beta": gate.LockEntry("beta", "2.0", "b" * 64),
+            "gamma": gate.LockEntry("gamma", "1.0", "c" * 64),
+        }
+        fake = [
+            FakeDistribution("alpha", "1.0", requires=["gamma>=1"]),
+            FakeDistribution("beta", "2.0"),
+            FakeDistribution("gamma", "1.0"),
+        ]
+        with mock.patch("importlib.metadata.distributions", return_value=fake):
+            codes = {issue.code for issue in gate.check_installed("linux-test", PLATFORMS, lock, ledger)}
+        self.assertIn("INSTALLED_DRIFT", codes)
 
     def test_unreviewed_native_link_is_rejected(self) -> None:
         self.assertEqual(gate.check_native_links(["libc.so.6", "libweird.so"], []), ["libweird.so"])

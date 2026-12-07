@@ -50,6 +50,7 @@ Dependency direction is enforced by `tests/architecture/test_write_boundary.py`:
 | Staged input | `SourceStore` | XDG data (unapproved) | no |
 | Proposals and review drafts | `ProposalStore` | XDG data | no |
 | Indices, caches, vectors | `GraphRepository` / `CacheStore` | XDG cache | no |
+| Structural trees, lexical/semantic/graph indexes | future `StructuralIndex` / `LexicalIndex` / `SemanticIndex` / `GraphIndex` adapters | XDG cache | no |
 | Locks, recovery journals, queues | future writer/job runtime | XDG data | no |
 | Logs and audit records | `AuditStore` | XDG state | no |
 | Optional private results repo | future `CacheStore` backend | separate immutable Git repo | not authoritative |
@@ -114,6 +115,44 @@ each must verify its actual predecessor artifacts before implementation.
 | **07** Optional provider integrations | 03, 04, 06 | Opt-in embeddings/LLM, consent, inert output, offline baseline intact |
 | **08** Local Git convergence and v1 qualification | 05, 06, 07 | Multi-device simulation, divergence handling, final acceptance |
 
+## Hierarchical hybrid retrieval contracts (foundation)
+
+The canonical note identity and the runtime's derived structure are deliberately
+separate namespaces. A note's frontmatter UUIDv4 is `NoteId`. A `StructuralNode`
+inside a `DocumentTree` has a derived `StructuralNodeId` and references its note,
+parent, node type, heading path, source span and content hash. No indexing operation
+writes an index identifier or mutates a UUID in Markdown.
+
+- `DocumentTree` preserves ordered parent-child sections, blocks and source spans
+  (UTF-8 byte offsets plus Unicode line/column anchors). It models tables, attachments,
+  links, Mermaid, formulas, callouts and fenced code as block kinds without rewriting
+  Markdown.
+- `DocumentTreeEdge` is the internal hierarchy. The cross-note typed knowledge graph is
+  `GraphIndex`/`GraphRepository` over `NoteId`, evidence and provenance. Semantic
+  similarity never asserts a canonical relationship.
+- `StructuralIndex`, `LexicalIndex`, `SemanticIndex` and `GraphIndex` are derived,
+  versioned and rebuildable. `IndexFingerprint` invalidates reuse on a change to schema,
+  index or parser version, note bytes, referenced asset bytes or embedding model
+  metadata.
+- `RetrievalCandidate`/`RetrievalResult` carry owner note UUID, node id, span, rank,
+  path and evidence origin. An empty result must abstain with diagnostics. Synthetic
+  summaries are labelled and never outrank original evidence.
+- `ContextBuilder` consumes a strict `ContextBudget` and `ContextExpansionPolicy`;
+  `deduplicate_segments` removes overlapping parent/child spans. v1-01 ships interfaces
+  and pure validation only.
+- `AdaptiveRetrievalPolicy` defines `L0_DIRECT`, `L1_STRUCTURAL`, optional
+  `L2_REASONING` and `L3_DEEP` with bounded one-step escalation. L0/L1 never require a
+  generative model; L2/L3 require explicit opt-in and cannot bypass budgets or
+  authorization.
+- `DocumentParser` and retrieval are separate interfaces. PageIndex is an optional
+  hierarchical retrieval adapter, not a required PDF parser; QMD-like FOSS search
+  modules are optional `RetrievalProvider` implementations.
+
+Downstream ownership: `v1-02` builds the Markdown AST and structural tree, `v1-03` the
+cross-note graph and provenance, `v1-04` HHKR retrieval/context implementation, `v1-05`
+compiler, `v1-06` write safety, `v1-07` evaluation and optional providers, `v1-08`
+sync/release. See `docs/adr/0006-hierarchical-retrieval-contracts.md`.
+
 ## Architectural decisions
 
 See `docs/adr/` for the records:
@@ -123,6 +162,9 @@ See `docs/adr/` for the records:
 - `0003-approval-and-recovery.md` — staged ChangeSets, sole writer, recovery.
 - `0004-provider-and-network-boundaries.md` — provider seams, no network by default.
 - `0005-dependency-admission.md` — FOSS/license gate and provenance.
+- `0006-hierarchical-retrieval-contracts.md` — note versus structural identity,
+  document hierarchy, derived indexes, grounded retrieval, context budgets and
+  adaptive escalation.
 
 ## Foundation limits
 

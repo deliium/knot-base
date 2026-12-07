@@ -46,6 +46,23 @@ input, proposals, queues, logs, locks, models. Canonical vault wins if local sta
 - `tests/architecture/test_write_boundary.py` checks import direction, writer
   capability holders, raw filesystem writes, dynamic imports and permit minting.
 - `tests/architecture/test_port_typing.py` proves disjoint identity types.
+- `tests/architecture/test_retrieval_boundaries.py` proves parser/retrieval/provider
+  interfaces cannot reach the canonical writer and that optional HHKR components are
+  absent by default.
 - `tests/unit/test_safe_read.py` covers traversal, symlinks, hard links, special files,
   swaps, size limits and procfs failure.
 - `docs/threat-model.md` maps T1–T14 threats to tests/owners.
+
+## Retrieval foundation
+
+Canonical note UUIDs (`NoteId`) and derived `StructuralNodeId` values are separate
+namespaces; index identifiers are never written into Markdown. `DocumentTree` preserves
+the note's internal hierarchy and UTF-8/CRLF-aware source spans, while the cross-note
+knowledge graph remains a distinct domain. `StructuralIndex`, `LexicalIndex`,
+`SemanticIndex` and `GraphIndex` are derived and invalidated by `IndexFingerprint`
+(schema/index/parser versions, note bytes, asset hashes, embedding metadata).
+`RetrievalCandidate`/`RetrievalResult` require grounded note/node/span citations and
+explicit abstention; `ContextBudget` and `ContextExpansionPolicy` bound context work.
+`AdaptiveRetrievalPolicy` keeps L0/L1 LLM-free and gates optional L2/L3. Production
+parsing/tree building belongs to v1-02, graph extraction to v1-03 and HHKR retrieval to
+v1-04. See `docs/adr/0006-hierarchical-retrieval-contracts.md`.

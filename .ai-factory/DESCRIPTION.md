@@ -31,7 +31,7 @@ src/knot_base/
   diagnostics.py    injected clock/id, structured redacted logging
   bootstrap.py      sole composition root (read/review/apply bundles)
   ports.py          provider Protocols
-  domain/           results, identity, records, changes (stdlib only)
+  domain/           results, identity, records, changes, structure, indexes, retrieval, context (stdlib only)
   application/      use cases (approval-aware workflow)
   runtime/          XDG paths, settings, guarded reads, doctor
 tools/              offline dependency/license gate and bootstrap
@@ -45,6 +45,11 @@ ci/                 offline Linux runner and systemd templates
 
 Current: `kb --help`, `kb version`, `kb doctor [--vault ABSOLUTE_PATH] [--json]
 [--verbose]`.
+
+The foundation also ships HHKR contracts (canonical note versus derived structural
+node, `DocumentTree`, derived index fingerprints, grounded retrieval results, context
+budgets and L0–L3 escalation). They are interfaces and validation only; the Markdown
+AST/tree belongs to v1-02, graph extraction to v1-03 and retrieval to v1-04.
 
 Later v1 (not yet implemented): `kb vault inspect`, `kb source stage`, `kb analyze`,
 `kb proposals list|show|review`, `kb apply`, `kb recover`, `kb index rebuild`,

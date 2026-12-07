@@ -205,6 +205,9 @@ class EmbeddingRequest:
     texts: tuple[str, ...]
     model: str
     dimensions: int
+    model_version: str = ""
+    pooling: Literal["none", "mean", "cls", "last_token"] = "none"
+    normalize: bool = False
 
     def __post_init__(self) -> None:
         if not self.texts or len(self.texts) > 1024:
@@ -213,6 +216,55 @@ class EmbeddingRequest:
             raise ValueError("model id is required")
         if self.dimensions <= 0 or self.dimensions > 65536:
             raise ValueError("dimensions are out of range")
+        if self.pooling not in {"none", "mean", "cls", "last_token"}:
+            raise ValueError("unknown embedding pooling strategy")
+
+
+@dataclass(frozen=True, slots=True)
+class EmbeddingModelInfo:
+    """Reviewed identity of an embedding model, including its offline boundary."""
+
+    model_id: str
+    model_version: str
+    dimensions: int
+    pooling: Literal["none", "mean", "cls", "last_token"]
+    runtime: Literal["local", "remote"] = "local"
+    license_id: str = ""
+    max_input_tokens: int = 8192
+
+    def __post_init__(self) -> None:
+        if not self.model_id.strip() or not self.model_version.strip():
+            raise ValueError("embedding model id and version are required")
+        if self.dimensions <= 0 or self.dimensions > 65536:
+            raise ValueError("embedding dimensions are out of range")
+        if self.pooling not in {"none", "mean", "cls", "last_token"}:
+            raise ValueError("unknown embedding pooling strategy")
+        if self.runtime not in {"local", "remote"}:
+            raise ValueError("unknown embedding runtime")
+        if not self.license_id.strip():
+            raise ValueError("embedding model license id is required")
+        if self.max_input_tokens <= 0:
+            raise ValueError("embedding input token limit must be positive")
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderManifest:
+    """Optional-provider identity; unavailable providers stay absent by default."""
+
+    name: str
+    version: str
+    license_id: str
+    kind: Literal["parser", "retrieval", "embedding", "llm", "search"]
+    offline: bool
+    requires_network: bool = False
+
+    def __post_init__(self) -> None:
+        if not self.name.strip() or not self.version.strip() or not self.license_id.strip():
+            raise ValueError("provider name, version and license are required")
+        if self.kind not in {"parser", "retrieval", "embedding", "llm", "search"}:
+            raise ValueError("unknown provider kind")
+        if self.requires_network and self.offline:
+            raise ValueError("a network provider cannot claim offline operation")
 
 
 @dataclass(frozen=True, slots=True)

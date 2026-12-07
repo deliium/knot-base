@@ -458,6 +458,12 @@ def check_installed(
         version = installed[name].version
         if version != str(record.get("version")):
             issues.append(GateIssue("INSTALLED_DRIFT", name, "installed version differs from the approved record"))
+        installed_requires = required_closure(str(item) for item in (installed[name].requires or ()))
+        approved_requires = required_closure(str(item) for item in record.get("requires", ()))
+        if installed_requires != approved_requires:
+            issues.append(
+                GateIssue("INSTALLED_DRIFT", name, "installed dependency closure differs from the approved record")
+            )
         approved_links = record.get("native_links", [])
         for file in installed[name].files or []:
             if str(file).endswith(".so"):

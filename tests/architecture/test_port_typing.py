@@ -55,6 +55,30 @@ def test_source_id_cannot_be_passed_as_note_id(tmp_path: Path) -> None:
     assert completed.returncode == 0, completed.stdout
 
 
+def test_structural_node_id_cannot_be_passed_as_note_id(tmp_path: Path) -> None:
+    negative = (
+        "from knot_base.domain.identity import NoteId, StructuralNodeId\n"
+        "def want_note(value: NoteId) -> None:\n"
+        "    return None\n"
+        "want_note(StructuralNodeId('derived-node-1'))\n"
+    )
+    completed = run_mypy(negative, tmp_path)
+    assert completed.returncode != 0
+    assert "arg-type" in completed.stdout or "incompatible type" in completed.stdout.lower()
+
+    positive = (
+        "from knot_base.domain.identity import NoteId, StructuralNodeId\n"
+        "def want_note(value: NoteId) -> None:\n"
+        "    return None\n"
+        "def want_node(value: StructuralNodeId) -> None:\n"
+        "    return None\n"
+        "want_note(NoteId.parse('65f2f872-b9f1-4e31-81d1-51328562b089'))\n"
+        "want_node(StructuralNodeId('derived-node-1'))\n"
+    )
+    completed = run_mypy(positive, tmp_path)
+    assert completed.returncode == 0, completed.stdout
+
+
 def test_test_fakes_type_check_without_adapters() -> None:
     completed = subprocess.run(
         [sys.executable, "-m", "mypy", "--strict", "--no-error-summary", "tests/fakes.py"],

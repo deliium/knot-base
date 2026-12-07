@@ -66,8 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--version",
-        action="version",
-        version=f"%(prog)s {distribution_version() or 'unknown'}",
+        action="store_true",
         help="show the installed version and exit",
     )
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
@@ -152,6 +151,8 @@ def _run_doctor(args: argparse.Namespace) -> int:
 
 
 def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    if args.version:
+        return _print_version()
     if args.command is None:
         parser.print_help()
         return 0

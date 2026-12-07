@@ -126,3 +126,6 @@ BlobKey = NewType("BlobKey", str)
 Revision = NewType("Revision", str)
 JobId = NewType("JobId", str)
 CacheKey = NewType("CacheKey", str)
+# Derived document-structure identity. This namespace is deliberately separate from
+# NoteId/SourceId: it is rebuildable index data and is never written into Markdown.
+StructuralNodeId = NewType("StructuralNodeId", str)

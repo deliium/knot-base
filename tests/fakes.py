@@ -34,6 +34,7 @@ from knot_base.domain.records import (
     CompileResult,
     Edge,
     EdgeCandidate,
+    EmbeddingModelInfo,
     EmbeddingRequest,
     Entry,
     GraphBatch,
@@ -197,6 +198,17 @@ class FakeKnowledgeCompiler:
 class FakeEmbeddingProvider:
     def embed(self, request: EmbeddingRequest) -> Result[tuple[Vector, ...]]:
         return Ok(tuple(Vector(values=(1.0, 0.0)) for _ in request.texts))
+
+    def model_info(self) -> Result[EmbeddingModelInfo]:
+        return Ok(
+            EmbeddingModelInfo(
+                model_id="fake-embed",
+                model_version="1",
+                dimensions=2,
+                pooling="mean",
+                license_id="CC0-1.0",
+            )
+        )
 
 
 @dataclass

@@ -13,6 +13,7 @@ from knot_base.domain.changes import (
     ReviewDecision,
     ReviewRequest,
 )
+from knot_base.domain.context import ContextBundle, ContextRequest
 from knot_base.domain.identity import (
     CacheKey,
     JobId,
@@ -20,6 +21,7 @@ from knot_base.domain.identity import (
     Revision,
     VaultRelativePath,
 )
+from knot_base.domain.indexes import IndexFingerprint
 from knot_base.domain.records import (
     AuditEvent,
     BlobRef,
@@ -28,6 +30,7 @@ from knot_base.domain.records import (
     CompileResult,
     Edge,
     EdgeCandidate,
+    EmbeddingModelInfo,
     EmbeddingRequest,
     GraphBatch,
     JobSpec,
@@ -44,6 +47,8 @@ from knot_base.domain.records import (
     Vector,
 )
 from knot_base.domain.results import Result
+from knot_base.domain.retrieval import RetrievalCandidate, RetrievalRequest, RetrievalResult
+from knot_base.domain.structure import DocumentTree
 
 
 class VaultRepository(Protocol):
@@ -69,17 +74,55 @@ class GraphExtractionProvider(Protocol):
     def extract(self, document: ParsedDocument) -> Result[tuple[EdgeCandidate, ...]]: ...
 
 
-class GraphRepository(Protocol):
+class GraphIndex(Protocol):
+    """Derived cross-note knowledge graph. Semantic scores never assert relations."""
+
     def neighbors(self, note_id: NoteId, at: Revision, limit: int) -> Result[tuple[Edge, ...]]: ...
     def replace_derived(self, batch: GraphBatch) -> Result[None]: ...
+
+
+class GraphRepository(GraphIndex, Protocol):
+    """Compatibility name for the existing graph-store seam."""
+
+
+class StructuralIndex(Protocol):
+    """Derived, rebuildable document-tree store."""
+
+    def load(self, note_id: NoteId, at: Revision) -> Result[DocumentTree]: ...
+    def store(self, tree: DocumentTree, fingerprint: IndexFingerprint) -> Result[None]: ...
+    def fingerprint(self, note_id: NoteId, at: Revision) -> Result[IndexFingerprint]: ...
+
+
+class LexicalIndex(Protocol):
+    def search(self, query: RetrievalQuery) -> Result[tuple[RetrievalCandidate, ...]]: ...
+
+
+class SemanticIndex(Protocol):
+    def search(self, query: RetrievalQuery) -> Result[tuple[RetrievalCandidate, ...]]: ...
+    def model_info(self) -> Result[EmbeddingModelInfo]: ...
 
 
 class RetrievalProvider(Protocol):
     def search(self, query: RetrievalQuery) -> Result[tuple[SearchHit, ...]]: ...
 
 
+class RetrievalStrategy(Protocol):
+    """HHKR facade. L0/L1 must work without a generative model."""
+
+    def retrieve(self, request: RetrievalRequest) -> Result[RetrievalResult]: ...
+
+
+class ContextBuilder(Protocol):
+    def build(self, request: ContextRequest) -> Result[ContextBundle]: ...
+
+
 class EmbeddingProvider(Protocol):
     def embed(self, request: EmbeddingRequest) -> Result[tuple[Vector, ...]]: ...
+    def model_info(self) -> Result[EmbeddingModelInfo]: ...
+
+
+class LocalEmbeddingProvider(EmbeddingProvider, Protocol):
+    """Embedding adapter that executes locally and never requires a network call."""
 
 
 class LLMProvider(Protocol):
@@ -131,18 +174,25 @@ __all__ = [
     "AuditStore",
     "CacheStore",
     "ChangeApplier",
+    "ContextBuilder",
     "DocumentParser",
     "EmbeddingProvider",
     "GraphExtractionProvider",
+    "GraphIndex",
     "GraphRepository",
     "JobRunner",
     "KnowledgeCompiler",
     "KnowledgeRepository",
     "LLMProvider",
+    "LexicalIndex",
+    "LocalEmbeddingProvider",
     "PermitVerifier",
     "ProposalStore",
     "RetrievalProvider",
+    "RetrievalStrategy",
     "ReviewGateway",
+    "SemanticIndex",
     "SourceStore",
+    "StructuralIndex",
     "VaultRepository",
 ]

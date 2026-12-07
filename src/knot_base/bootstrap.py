@@ -8,22 +8,27 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from knot_base.domain.records import EmbeddingRequest, LLMReply, LLMRequest, Vector
+from knot_base.domain.records import EmbeddingModelInfo, EmbeddingRequest, LLMReply, LLMRequest, Vector
 from knot_base.domain.results import Result, err
 from knot_base.ports import (
     AuditStore,
     CacheStore,
     ChangeApplier,
+    ContextBuilder,
     DocumentParser,
     EmbeddingProvider,
     GraphRepository,
     KnowledgeRepository,
+    LexicalIndex,
     LLMProvider,
     PermitVerifier,
     ProposalStore,
     RetrievalProvider,
+    RetrievalStrategy,
     ReviewGateway,
+    SemanticIndex,
     SourceStore,
+    StructuralIndex,
     VaultRepository,
 )
 
@@ -40,6 +45,11 @@ class ReadAnalysisBundle:
     audit: AuditStore
     embeddings: EmbeddingProvider | None = None
     llm: LLMProvider | None = None
+    structural: StructuralIndex | None = None
+    lexical: LexicalIndex | None = None
+    semantic: SemanticIndex | None = None
+    retrieval_strategy: RetrievalStrategy | None = None
+    context_builder: ContextBuilder | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +77,11 @@ def compose_read_analysis(
     audit: AuditStore,
     embeddings: EmbeddingProvider | None = None,
     llm: LLMProvider | None = None,
+    structural: StructuralIndex | None = None,
+    lexical: LexicalIndex | None = None,
+    semantic: SemanticIndex | None = None,
+    retrieval_strategy: RetrievalStrategy | None = None,
+    context_builder: ContextBuilder | None = None,
 ) -> ReadAnalysisBundle:
     return ReadAnalysisBundle(
         vault=vault,
@@ -79,6 +94,11 @@ def compose_read_analysis(
         audit=audit,
         embeddings=embeddings,
         llm=llm,
+        structural=structural,
+        lexical=lexical,
+        semantic=semantic,
+        retrieval_strategy=retrieval_strategy,
+        context_builder=context_builder,
     )
 
 
@@ -92,6 +112,9 @@ def compose_apply(*, proposals: ProposalStore, verifier: PermitVerifier, applier
 
 class UnavailableEmbeddingProvider:
     def embed(self, request: EmbeddingRequest) -> Result[tuple[Vector, ...]]:
+        return err("UNAVAILABLE")
+
+    def model_info(self) -> Result[EmbeddingModelInfo]:
         return err("UNAVAILABLE")
 
 

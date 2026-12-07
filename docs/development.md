@@ -60,10 +60,15 @@ the installed-closure gate. It refuses to reuse a nonempty venv.
 
 Coverage uses SlipCover (Apache-2.0), not coverage.py, because coverage.py measurement
 data uses SQLite and SQLite/FTS5 adoption is blocked by the OSI policy. The CI gate
-enforces 85% branch/line coverage for the installed package.
+enforces 85% branch/line coverage for the installed package. Property tests use a
+deterministic Hypothesis profile (`derandomize=True`, no example database) registered in
+`tests/conftest.py`, so CI runs are reproducible. On some CPython/pytest combinations
+SlipCover may emit a branch-activation warning; the CI gate still requires non-empty line
+and branch coverage data.
 
 Tests include unit, property-based (`hypothesis`), integration, architecture and
 installed-wheel checks. Fixtures are synthetic; no private corpus or network is used.
+No IDE or editor integration is required; all checks run from the command line.
 
 ## Fixtures
 
@@ -98,6 +103,11 @@ Runner environment variables:
 - `KB_PLATFORM` — qualified platform key (CI argument and `/aif-implement`/CI metadata).
 - `KB_WHEEL` — optional prebuilt wheel for the installed-CLI smoke test.
 - `KB_EXPECT_NETNS=1` — asserts the runner sees only loopback interfaces.
+- `KB_EXPECT_INSTALLED=1` — asserts the pytest process imports the installed package,
+  not the checkout. `ci/check-linux.sh` sets this.
+- `KB_EXPECT_SQLITE_ABSENT=1` — asserts the qualification interpreter does not expose
+  `sqlite3`. `ci/check-linux.sh` defaults this to `1`; use a CPython build with
+  `_sqlite3` disabled for the qualified runner.
 - `KB_CHECKOUT`, `KB_STATE` — checkout and operator state directory for
   `ci/check-main.sh`; state is never committed.
 
