@@ -16,6 +16,9 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from knot_base.adapters.knowledge_graph import InMemoryKnowledgeGraph
+from knot_base.application.compiler import CompilerService
+from knot_base.application.compiler_cache import CompilerCache
+from knot_base.application.compiler_draft import draft_note, load_compiler_draft
 from knot_base.application.context_builder import BudgetedContextBuilder
 from knot_base.application.identity_plan import build_identity_plan, publish_identity_drafts
 from knot_base.application.inventory import scan_inventory
@@ -30,15 +33,19 @@ from knot_base.application.source_import import import_source as run_import
 from knot_base.application.source_import import stage_source
 from knot_base.application.structure import StructureScanRequest, scan_structure
 from knot_base.bootstrap import (
+    compose_compiler_cache,
+    compose_compiler_reader,
     compose_data_store,
     compose_derived_store,
     compose_git_probe,
     compose_importers,
     compose_inventory_provider,
     compose_knowledge_reader,
+    compose_llm,
     compose_note_reader,
     compose_parser,
     compose_retrieval_index,
+    compose_source_reader,
     compose_source_store,
 )
 from knot_base.diagnostics import (
@@ -47,9 +54,26 @@ from knot_base.diagnostics import (
     SystemIdFactory,
     configure_logging,
 )
+from knot_base.domain.compilation import (
+    CompilationInput,
+    CompilationLimits,
+    DraftOutcome,
+    ExistingArticle,
+    StagedSource,
+)
+from knot_base.domain.compilation_codec import report_to_payload
 from knot_base.domain.diagnostics import Diagnostic
 from knot_base.domain.frontmatter import parse_frontmatter
-from knot_base.domain.identity import CacheKey, ContentHash, NoteId, Revision, VaultFingerprint, VaultRelativePath
+from knot_base.domain.identity import (
+    CacheKey,
+    ContentHash,
+    NoteId,
+    ProposalId,
+    Revision,
+    SourceId,
+    VaultFingerprint,
+    VaultRelativePath,
+)
 from knot_base.domain.knowledge import (
     ClaimEndpoint,
     ClaimId,
@@ -85,7 +109,7 @@ from knot_base.domain.tree_builder import build_document_tree
 from knot_base.domain.vault import InventoryRules, VaultInventory
 from knot_base.ports import StructuredDocumentParser
 from knot_base.runtime.doctor import DoctorReport, inspect
-from knot_base.runtime.paths import XdgPaths, discover
+from knot_base.runtime.paths import XdgPaths, discover, identify_vault
 from knot_base.runtime.safe_read import read_selected_file
 from knot_base.runtime.settings import Settings, load_settings
 
@@ -295,6 +319,31 @@ def build_parser() -> argparse.ArgumentParser:
     import_parser.add_argument("--dry-run", action="store_true")
     import_parser.add_argument("--json", action="store_true")
     import_parser.add_argument("--verbose", action="store_true")
+
+    compile_parser = subparsers.add_parser("compile", help="preview, stage or inspect knowledge-compiler drafts")
+    compile_sub = compile_parser.add_subparsers(dest="compile_command", metavar="SUBCOMMAND")
+    preview_parser = compile_sub.add_parser("preview", help="inspect a subject and estimate a draft without writing")
+    stage_parser = compile_sub.add_parser("stage", help="stage an immutable local proposal")
+    for child in (preview_parser, stage_parser):
+        child.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+        child.add_argument("--note", default=None, metavar="NOTE_UUID")
+        child.add_argument("--source", default=None, metavar="SOURCE_ID")
+        child.add_argument("--identity", choices=["continue", "archive"], default="continue")
+        child.add_argument("--graph", action="store_true")
+        child.add_argument("--provider", choices=["offline", "openai-local", "deepseek"], default="offline")
+        child.add_argument("--synthetic", action="store_true")
+        child.add_argument("--json", action="store_true")
+        child.add_argument("--verbose", action="store_true")
+    stage_parser.add_argument("--consent", action="append", default=[], metavar="SHA256")
+    stage_parser.add_argument("--resume", action="store_true")
+    show_parser = compile_sub.add_parser("show", help="inspect one immutable staged draft")
+    show_parser.add_argument("--proposal", required=True, metavar="PROPOSAL_ID")
+    show_parser.add_argument("--version", type=int, required=True, metavar="N")
+    show_parser.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+    show_parser.add_argument("--report", action="store_true")
+    show_parser.add_argument("--note", default=None, metavar="NOTE_UUID")
+    show_parser.add_argument("--json", action="store_true")
+    show_parser.add_argument("--verbose", action="store_true")
     return parser
 
 
@@ -1720,6 +1769,365 @@ def _run_search(args: argparse.Namespace) -> int:
         session.close()
 
 
+def _compile_request(args: argparse.Namespace) -> Result[CompilationInput]:
+    if (args.note is None) == (args.source is None):
+        return Err(Error("INVALID_ARGUMENT"))
+    if args.source is not None:
+        if args.identity != "continue":
+            return Err(Error("INVALID_ARGUMENT"))
+        return Ok(StagedSource(SourceId(args.source)))
+    try:
+        note_id = NoteId.parse(args.note.lower())
+    except (ValueError, AttributeError):
+        return Err(Error("INVALID_ARGUMENT"))
+    return Ok(ExistingArticle(note_id, args.identity))
+
+
+def _inference_payload(preview: object) -> dict[str, object]:
+    attempts = getattr(preview, "attempts", ())
+    budget = getattr(preview, "budget", None)
+    return {
+        "profile": getattr(preview, "profile", None),
+        "model": getattr(preview, "model", None),
+        "model_revision": getattr(preview, "model_revision", None),
+        "endpoint": getattr(preview, "endpoint", None),
+        "attempts": [
+            {
+                "ordinal": attempt.ordinal,
+                "digest": attempt.digest.value,
+                "source_refs": list(attempt.source_refs),
+                "redaction_count": attempt.redaction_count,
+                "max_output_tokens": attempt.max_output_tokens,
+                "body_bytes": len(attempt.body),
+            }
+            for attempt in attempts
+        ],
+        "budget": {
+            "max_requests": budget.max_requests if budget is not None else 0,
+            "max_input_bytes": budget.max_input_bytes if budget is not None else 0,
+            "max_output_tokens": budget.max_output_tokens if budget is not None else 0,
+            "max_cost_micros": budget.max_cost_micros if budget is not None else 0,
+        }
+        if budget is not None
+        else None,
+    }
+
+
+def _operation_payload(operation: object) -> dict[str, object]:
+    kind = getattr(operation, "kind", "unknown")
+    note_id = getattr(operation, "note_id", None)
+    if note_id is None:
+        note_id = getattr(operation, "expected_note_id", None)
+    if note_id is None:
+        note_id = getattr(operation, "source_note_id", None)
+    target = getattr(operation, "target", None)
+    return {
+        "kind": kind,
+        "artifact": getattr(operation, "artifact", None),
+        "target": getattr(target, "value", None),
+        "note_id": str(note_id) if note_id is not None else None,
+    }
+
+
+def _stage_payload(outcome: DraftOutcome) -> dict[str, object]:
+    report = outcome.report
+    version = outcome.version
+    change = outcome.change
+    return {
+        "status": outcome.status,
+        "coverage": report_to_payload(report),
+        "proposal_id": str(version.proposal_id) if version is not None else None,
+        "version": version.revision_number if version is not None else None,
+        "digest": version.digest.value if version is not None else None,
+        "operations": [_operation_payload(operation) for operation in change.operations] if change is not None else [],
+        "diagnostics": [
+            {"code": issue.code, "severity": issue.severity, "subject_ref": issue.subject_ref}
+            for issue in report.issues
+        ],
+    }
+
+
+def _run_compile_show(args: argparse.Namespace) -> int:
+    command = "compile_show"
+    clock = SystemClock()
+    request_id = SystemIdFactory().new()
+    verbose = bool(args.verbose)
+    configure_logging(sys.stderr, verbose=verbose)
+    sink = DiagnosticSink(sys.stderr, clock, request_id)
+    if (args.report or args.note is not None) and not args.json:
+        return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+    if args.report and args.note is not None:
+        return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+    resolved = _resolve_root(args)
+    if isinstance(resolved, Err):
+        return _finish_error(command, args, resolved.error, str(request_id), sink)
+    root, paths, _settings = resolved.value
+    reader = compose_compiler_reader(paths, root)
+    if isinstance(reader, Err):
+        return _finish_error(command, args, reader.error, str(request_id), sink)
+    cache = CompilerCache(None, reader.value)
+    proposal = ProposalId(args.proposal)
+    draft = load_compiler_draft(cache, proposal, args.version)
+    if isinstance(draft, Err):
+        return _finish_error(command, args, draft.error, str(request_id), sink)
+    loaded = draft.value
+    if args.note is not None:
+        try:
+            note_id = NoteId.parse(args.note.lower())
+        except (ValueError, AttributeError):
+            return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+        note = draft_note(cache, loaded, note_id)
+        if isinstance(note, Err):
+            return _finish_error(command, args, note.error, str(request_id), sink)
+        path, role, content = note.value
+        try:
+            markdown = content.decode("utf-8")
+        except UnicodeDecodeError:
+            return _finish_error(command, args, Error("IO_FAILURE"), str(request_id), sink)
+        _print_json(
+            {
+                "schema_version": 1,
+                "ok": True,
+                "command": command,
+                "result": {
+                    "note_id": str(note_id),
+                    "path": path.value,
+                    "role": role,
+                    "content_hash": ContentHash.of_bytes(content).value,
+                    "markdown": markdown,
+                    "synthetic": loaded.envelope.synthetic,
+                },
+                "error": None,
+            }
+        )
+        return 0
+    if args.report:
+        _print_json(
+            {
+                "schema_version": 1,
+                "ok": True,
+                "command": command,
+                "result": {
+                    "report": report_to_payload(loaded.report),
+                    "synthetic": loaded.envelope.synthetic,
+                },
+                "error": None,
+            }
+        )
+        return 0
+    payload = {
+        "schema_version": 1,
+        "ok": True,
+        "command": command,
+        "result": {
+            "status": "draft",
+            "proposal_id": str(loaded.envelope.version.proposal_id),
+            "version": loaded.envelope.version.revision_number,
+            "digest": loaded.envelope.version.digest.value,
+            "synthetic": loaded.envelope.synthetic,
+            "applicability": "unknown",
+            "checkout_fingerprint": loaded.envelope.checkout_binding.fingerprint.value,
+            "retrieval_generation": loaded.envelope.retrieval_generation,
+            "coverage_status": loaded.report.status,
+            "operations": [_operation_payload(operation) for operation in loaded.envelope.change.operations],
+            "warning_count": sum(1 for issue in loaded.report.issues if issue.severity == "warning"),
+        },
+        "error": None,
+    }
+    if args.json:
+        _print_json(payload)
+    else:
+        print(f"proposal: {loaded.envelope.version.proposal_id}")
+        print(f"version: {loaded.envelope.version.revision_number}")
+        print(f"digest: {loaded.envelope.version.digest.value}")
+        print(f"coverage: {loaded.report.status}")
+        print(f"synthetic: {loaded.envelope.synthetic}")
+        for operation in loaded.envelope.change.operations:
+            item = _operation_payload(operation)
+            print(f"operation: {item['kind']} {item['target']} {item['note_id']}")
+    return 0
+
+
+def _run_compile(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    if args.compile_command == "show":
+        return _run_compile_show(args)
+    if args.compile_command not in {"preview", "stage"}:
+        parser.error("compile requires a subcommand")
+    command = f"compile_{args.compile_command}"
+    clock = SystemClock()
+    request_id = SystemIdFactory().new()
+    verbose = bool(args.verbose)
+    configure_logging(sys.stderr, verbose=verbose)
+    sink = DiagnosticSink(sys.stderr, clock, request_id)
+    request_result = _compile_request(args)
+    if isinstance(request_result, Err):
+        return _finish_error(command, args, request_result.error, str(request_id), sink)
+    resolved = _resolve_root(args)
+    if isinstance(resolved, Err):
+        return _finish_error(command, args, resolved.error, str(request_id), sink)
+    root, paths, settings = resolved.value
+    provider = None
+    profile = None
+    secret = None
+    if args.provider != "offline":
+        profile = settings.compiler_inference
+        if profile is None or profile.name != args.provider:
+            return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+        secret = os.environ.get(profile.credential_env) if profile.credential_env else None
+        if profile.name == "deepseek" and not secret:
+            return _finish_error(command, args, Error("UNAVAILABLE"), str(request_id), sink)
+        provider = compose_llm(profile, secret)
+    consents: list[ContentHash] = []
+    if args.compile_command == "stage":
+        for raw in args.consent:
+            try:
+                consents.append(ContentHash(raw.lower()))
+            except (ValueError, AttributeError):
+                return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+    session = compose_knowledge_reader(root)
+    opened = session.open()
+    if isinstance(opened, Err):
+        return _finish_error(command, args, opened.error, str(request_id), sink)
+    try:
+        rules = _knowledge_rules(settings)
+        scanned = session.scan(rules)
+        if isinstance(scanned, Err):
+            return _finish_error(command, args, scanned.error, str(request_id), sink)
+        snapshot = load_knowledge_snapshot(
+            scanned.value, session, compose_parser(), session=session, rules=rules, retrieval=True
+        )
+        if isinstance(snapshot, Err):
+            return _finish_error(command, args, snapshot.error, str(request_id), sink)
+        view_result = build_retrieval_snapshot(snapshot.value)
+        if isinstance(view_result, Err):
+            return _finish_error(command, args, view_result.error, str(request_id), sink)
+        view = view_result.value
+        index_result = compose_retrieval_index(paths, root)
+        if isinstance(index_result, Err):
+            return _finish_error(command, args, index_result.error, str(request_id), sink)
+        index = index_result.value
+        if not index.exists():
+            print(
+                "FAILED (NOT_FOUND): build the local index first with `kb index build --vault ...`",
+                file=sys.stderr,
+            )
+            return _finish_error(command, args, Error("NOT_FOUND"), str(request_id), sink)
+        git_state = compose_git_probe().probe(root)
+        if isinstance(git_state, Err):
+            return _finish_error(command, args, git_state.error, str(request_id), sink)
+        if not git_state.value.available or git_state.value.head is None:
+            return _finish_error(command, args, Error("UNAVAILABLE"), str(request_id), sink)
+        checkout = identify_vault(root)
+        if isinstance(checkout, Err):
+            return _finish_error(command, args, checkout.error, str(request_id), sink)
+        from knot_base.domain.changes import CheckoutBinding
+
+        checkout_binding = CheckoutBinding(
+            checkout.value.fingerprint,
+            checkout.value.device,
+            checkout.value.inode,
+        )
+        if args.compile_command == "stage":
+            cache_result = compose_compiler_cache(paths, root)
+            if isinstance(cache_result, Err):
+                return _finish_error(command, args, cache_result.error, str(request_id), sink)
+            store, derived_reader = cache_result.value
+            cache = CompilerCache(store, derived_reader)
+        else:
+            reader_result = compose_compiler_reader(paths, root)
+            if isinstance(reader_result, Err):
+                return _finish_error(command, args, reader_result.error, str(request_id), sink)
+            derived_reader = reader_result.value
+            cache = CompilerCache(None, derived_reader)
+        source_reader = compose_source_reader(derived_reader)
+        parser_adapter = compose_parser()
+        search = RetrievalQueries(
+            view,
+            index,
+            graph=_graph_for(snapshot.value) if args.graph else None,
+            context=BudgetedContextBuilder(view),
+        )
+        service = CompilerService(
+            view,
+            parser_adapter,
+            session,
+            source_reader,
+            compose_importers(parser_adapter),
+            search,
+            cache,
+            git_head=git_state.value.head,
+            checkout_binding=checkout_binding,
+            limits=CompilationLimits(),
+            profile=profile,
+            provider=provider,
+            secret=secret,
+            allow_graph=bool(args.graph),
+        )
+        if args.compile_command == "preview":
+            preview = service.preview(request_result.value, use_inference=provider is not None)
+            if isinstance(preview, Err):
+                return _finish_error(command, args, preview.error, str(request_id), sink)
+            summary = preview.value
+            payload = {
+                "status": "preview",
+                "synthetic": bool(args.synthetic),
+                "revision": summary.revision,
+                "generation": summary.generation,
+                "subject_ref": summary.subject_ref,
+                "snapshot_key": str(summary.snapshot_key),
+                "complete": summary.complete,
+                "topic_count": summary.topic_count,
+                "grounded_count": summary.grounded_count,
+                "actions": dict(summary.action_counts),
+                "new_notes": summary.new_notes,
+                "diagnostics": list(summary.diagnostics),
+                "inference": _inference_payload(summary.inference) if summary.inference is not None else None,
+            }
+            if args.json:
+                _print_json({"schema_version": 1, "ok": True, "command": command, "result": payload, "error": None})
+            else:
+                for key in (
+                    "status",
+                    "revision",
+                    "generation",
+                    "complete",
+                    "topic_count",
+                    "grounded_count",
+                    "new_notes",
+                ):
+                    print(f"{key}: {json.dumps(payload[key], ensure_ascii=False)}")
+                print(f"actions: {json.dumps(payload['actions'], sort_keys=True)}")
+                if payload["inference"] is not None:
+                    print("inference: prepared (no request sent)")
+            return 0
+        outcome = service.stage(
+            request_result.value,
+            tuple(consents),
+            use_inference=provider is not None,
+            synthetic=bool(args.synthetic),
+        )
+        if isinstance(outcome, Err):
+            return _finish_error(command, args, outcome.error, str(request_id), sink)
+        payload = _stage_payload(outcome.value)
+        payload["synthetic"] = bool(args.synthetic)
+        payload["revision"] = view.revision
+        payload["generation"] = view.generation
+        if args.json:
+            _print_json({"schema_version": 1, "ok": True, "command": command, "result": payload, "error": None})
+        else:
+            print(f"status: {outcome.value.status}")
+            print(f"coverage: {outcome.value.report.status}")
+            if outcome.value.version is not None:
+                print(f"proposal: {outcome.value.version.proposal_id}")
+                print(f"version: {outcome.value.version.revision_number}")
+                print(f"digest: {outcome.value.version.digest.value}")
+            for issue in outcome.value.report.issues:
+                print(f"diagnostic: {issue.code} ({issue.severity})")
+        return 0
+    finally:
+        session.close()
+
+
 def _run_graph(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.graph_command != "path":
         parser.error("graph requires a subcommand")
@@ -2157,9 +2565,9 @@ def _run_source(args: argparse.Namespace, parser: argparse.ArgumentParser) -> in
 
 
 def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
-    if args.version:
-        return _print_version()
     if args.command is None:
+        if args.version:
+            return _print_version()
         parser.print_help()
         return 0
     if args.command == "version":
@@ -2180,6 +2588,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         return _run_search(args)
     if args.command == "graph":
         return _run_graph(args, parser)
+    if args.command == "compile":
+        return _run_compile(args, parser)
     parser.error(f"unknown command: {args.command}")
 
 

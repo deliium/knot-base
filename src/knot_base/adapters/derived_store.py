@@ -7,6 +7,7 @@ validated relative cache keys. Writes are atomic, owner-private and symlink-refu
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import itertools
 import json
 import os
@@ -279,6 +280,44 @@ class DerivedStore:
         return ok(tuple(deleted))
 
     @contextlib.contextmanager
+    def advisory_lock(self, key: CacheKey) -> Iterator[None]:
+        """Hold a stable, crash-releasing exclusive ``flock`` on one owner-private inode.
+
+        Unlike :meth:`lock`, the inode is never unlinked while held, so a second process
+        opening the same path cannot accidentally acquire a different lock.
+        """
+
+        parts = _validate_key(key)
+        if parts is None:
+            raise ValueError("invalid lock key")
+        root_fd = self._open_root()
+        parent_fd = None
+        lock_fd = None
+        try:
+            parent_fd, problem = self._descend(root_fd, parts, create=True)
+            if problem is not None:
+                raise OSError(problem)
+            lock_fd = os.open(
+                "advisory.lock",
+                os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC,
+                0o600,
+                dir_fd=parent_fd,
+            )
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise
+            try:
+                yield
+            finally:
+                with contextlib.suppress(OSError):
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        finally:
+            _close(lock_fd)
+            _close(parent_fd)
+            _close(root_fd)
+
+    @contextlib.contextmanager
     def lock(self, key: CacheKey) -> Iterator[None]:
         parts = _validate_key(key)
         if parts is None:
@@ -344,6 +383,102 @@ class DerivedStore:
                     _close(child_fd)
             elif stat.S_ISREG(metadata.st_mode) and child[: len(parts)] == parts:
                 keys.append(CacheKey("/".join(child)))
+
+
+class DerivedStoreReader:
+    """Read-only view over an existing owner-private derived root.
+
+    Lookup never creates, chmods or repairs anything. A missing root is a cache miss;
+    a symlinked, foreign-owned or group/world-accessible root fails closed.
+    """
+
+    def __init__(self, store_root: Path) -> None:
+        self._root = store_root
+
+    def _root_fd(self) -> tuple[int | None, str | None]:
+        try:
+            metadata = os.lstat(self._root)
+        except FileNotFoundError:
+            return None, "NOT_FOUND"
+        except OSError:
+            return None, "IO_FAILURE"
+        if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+            return None, "UNSAFE_PATH"
+        if metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
+            return None, "UNSAFE_PATH"
+        try:
+            return os.open(self._root, _DIR_FLAGS), None
+        except OSError:
+            return None, "UNSAFE_PATH"
+
+    def read_bytes(self, key: CacheKey, limit: int) -> Result[bytes | None]:
+        parts = _validate_key(key)
+        if parts is None or limit <= 0:
+            return err("INVALID_ARGUMENT")
+        root_fd, problem = self._root_fd()
+        if root_fd is None:
+            return ok(None) if problem == "NOT_FOUND" else err(problem or "IO_FAILURE")
+        descriptor = None
+        data_fd = None
+        try:
+            descriptor = os.dup(root_fd)
+            for part in parts[:-1]:
+                try:
+                    next_descriptor = os.open(part, _DIR_FLAGS, dir_fd=descriptor)
+                except FileNotFoundError:
+                    return ok(None)
+                except OSError:
+                    return err("UNSAFE_PATH")
+                _close(descriptor)
+                descriptor = next_descriptor
+            try:
+                data_fd = os.open(
+                    parts[-1],
+                    os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                    dir_fd=descriptor,
+                )
+            except FileNotFoundError:
+                return ok(None)
+            except OSError:
+                return err("UNSAFE_PATH")
+            metadata = os.fstat(data_fd)
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+                return err("UNSAFE_PATH")
+            chunks: list[bytes] = []
+            remaining = limit + 1
+            while remaining > 0:
+                chunk = os.read(data_fd, min(65536, remaining))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            payload = b"".join(chunks)
+            if len(payload) > limit:
+                return err("INVALID_ARGUMENT")
+            after = os.fstat(data_fd)
+            if after.st_size != metadata.st_size or after.st_mtime_ns != metadata.st_mtime_ns:
+                return err("IO_FAILURE")
+            return ok(payload)
+        except OSError:
+            return err("IO_FAILURE")
+        finally:
+            _close(data_fd)
+            _close(descriptor)
+            _close(root_fd)
+
+    def read_json(self, key: CacheKey, limit: int) -> Result[dict[str, object] | None]:
+        payload = self.read_bytes(key, limit)
+        if not isinstance(payload, Ok):
+            return payload
+        if payload.value is None:
+            return ok(None)
+        try:
+            decoded = json.loads(payload.value.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return err("IO_FAILURE")
+        if not isinstance(decoded, dict):
+            return err("IO_FAILURE")
+        return ok(decoded)
 
 
 def validate_cache_key(key: CacheKey) -> bool:

@@ -205,8 +205,26 @@ optional dense contract with fake/absent-provider fallback; no weights ship.
 
 The retrieval subsystem receives no vault writer, review gateway or network client. It
 owns retrieval-specific index schema and migrations; v1-06 still owns durable index
-lifecycle and v1-05 owns canonical application. See `docs/retrieval.md` and ADR 0009
+lifecycle and canonical application. See `docs/retrieval.md` and ADR 0009
 (SQLite/FTS5 public-domain admission).
+
+## Compilation drafts
+
+`domain/compilation.py` and `domain/compilation_codec.py` define frozen subjects,
+typed decisions, output pieces, lineage rows, coverage counters and the versioned draft
+envelope. `application/compiler_snapshot.py` binds exact bytes, hashes, revision, checkout
+and policy; `compiler_retrieval.py` queries v1-04 L0/L1 with bounded context;
+`compiler_decisions.py` is the pure CREATE/ENRICH/LINK/RECONCILE/SKIP engine;
+`compiler_inference.py` prepares explicitly consented inert suggestions;
+`compiler_render.py` copies source slices and generated framing separately;
+`compiler_lineage.py` verifies exact destinations; `compiler_draft.py` publishes
+versioned local envelopes and verifies report/blob bindings on load.
+`adapters/llm_http.py` is the optional stdlib HTTP edge with an injected transport.
+
+The compiler receives only read/analysis providers and a local derived store. It cannot
+obtain `ApprovalGateway`, `ApplyPermit`, `ChangeApplier` or a canonical write handle.
+Canonical application, approval and recovery remain v1-06. See `docs/compiler.md` and
+`docs/v1-05-v1-06-handoff.md`.
 
 ## Architectural decisions
 

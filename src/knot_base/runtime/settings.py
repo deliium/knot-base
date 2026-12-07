@@ -5,8 +5,10 @@ from __future__ import annotations
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
+from urllib.parse import urlsplit
 
+from knot_base.domain.compilation import InferenceProfile
 from knot_base.domain.identity import VaultRelativePath
 from knot_base.domain.limits import MAX_CONFIG_EXCLUDES
 from knot_base.domain.results import Err, Ok, Result, err
@@ -14,8 +16,21 @@ from knot_base.runtime.paths import XdgPaths
 from knot_base.runtime.safe_read import read_optional_config
 
 MAX_CONFIG_BYTES = 64 * 1024
-ALLOWED_TOP_LEVEL = {"schema_version", "vault", "network"}
+ALLOWED_TOP_LEVEL = {"schema_version", "vault", "network", "compiler"}
 ALLOWED_VAULT_KEYS = {"root", "exclude", "include_obsidian"}
+ALLOWED_COMPILER_KEYS = {"inference"}
+ALLOWED_INFERENCE_KEYS = {
+    "backend",
+    "base_origin",
+    "model",
+    "model_revision",
+    "max_input_bytes",
+    "max_output_tokens",
+    "credential_env",
+    "max_requests",
+    "max_cost_micros",
+}
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +40,80 @@ class Settings:
     allow_remote: bool = False
     exclude: tuple[VaultRelativePath, ...] = ()
     include_obsidian: bool = False
+    compiler_inference: InferenceProfile | None = None
+
+
+def _validate_origin(backend: str, raw: str) -> bool:
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    if parsed.query or parsed.fragment:
+        return False
+    if parsed.path not in {"", "/", "/v1"}:
+        return False
+    if backend == "openai-local":
+        return parsed.scheme in {"http", "https"} and parsed.hostname in _LOOPBACK_HOSTS
+    return parsed.scheme == "https" and parsed.hostname not in _LOOPBACK_HOSTS
+
+
+def _parse_inference(value: object, allow_remote: bool) -> Result[InferenceProfile | None]:
+    if value is None:
+        return Ok(None)
+    if not isinstance(value, dict) or not _validate_table(value, ALLOWED_INFERENCE_KEYS):
+        return err("INVALID_CONFIG")
+    backend = value.get("backend")
+    base_origin = value.get("base_origin")
+    model = value.get("model")
+    revision = value.get("model_revision")
+    if not isinstance(backend, str) or backend not in {"openai-local", "deepseek"}:
+        return err("INVALID_CONFIG")
+    if not isinstance(base_origin, str) or not _validate_origin(backend, base_origin):
+        return err("INVALID_CONFIG")
+    if not isinstance(model, str) or not model.strip() or len(model) > 256:
+        return err("INVALID_CONFIG")
+    if not isinstance(revision, str) or not revision.strip() or len(revision) > 256:
+        return err("INVALID_CONFIG")
+    credential_env = value.get("credential_env")
+    if credential_env is not None and (
+        not isinstance(credential_env, str)
+        or not credential_env
+        or not all(char.isalnum() or char == "_" for char in credential_env)
+        or len(credential_env) > 128
+    ):
+        return err("INVALID_CONFIG")
+    limits: dict[str, int] = {}
+    for key, default, upper in (
+        ("max_input_bytes", 8 * 1024, 8 * 1024),
+        ("max_output_tokens", 1024, 1024),
+        ("max_requests", 2, 4),
+        ("max_cost_micros", 0, 2_000_000_000),
+    ):
+        raw_limit = value.get(key, default)
+        if type(raw_limit) is not int or raw_limit < 0 or raw_limit > upper:
+            return err("INVALID_CONFIG")
+        limits[key] = raw_limit
+    if limits["max_input_bytes"] <= 0 or limits["max_output_tokens"] <= 0 or limits["max_requests"] <= 0:
+        return err("INVALID_CONFIG")
+    if backend == "deepseek" and (not allow_remote or limits["max_cost_micros"] <= 0):
+        return err("INVALID_CONFIG")
+    return Ok(
+        InferenceProfile(
+            name=cast("Literal['openai-local', 'deepseek']", backend),
+            base_origin=base_origin,
+            model=model,
+            model_revision=revision,
+            max_input_bytes=limits["max_input_bytes"],
+            max_output_tokens=limits["max_output_tokens"],
+            credential_env=credential_env,
+            max_requests=limits["max_requests"],
+            max_cost_micros=limits["max_cost_micros"],
+        )
+    )
 
 
 def _validate_table(value: object, allowed: set[str]) -> bool:
@@ -76,6 +165,13 @@ def _parse(raw: bytes) -> Result[Settings]:
     allow_remote = network_value.get("allow_remote", False)
     if not isinstance(allow_remote, bool):
         return err("INVALID_CONFIG")
+
+    compiler_value = parsed.get("compiler", {})
+    if not isinstance(compiler_value, dict) or not _validate_table(compiler_value, ALLOWED_COMPILER_KEYS):
+        return err("INVALID_CONFIG")
+    inference = _parse_inference(compiler_value.get("inference"), allow_remote)
+    if isinstance(inference, Err):
+        return inference
     return Ok(
         Settings(
             schema_version=1,
@@ -83,6 +179,7 @@ def _parse(raw: bytes) -> Result[Settings]:
             allow_remote=allow_remote,
             exclude=tuple(sorted(exclude)),
             include_obsidian=include_obsidian,
+            compiler_inference=inference.value,
         )
     )
 
@@ -108,6 +205,7 @@ def load_settings(paths: XdgPaths, vault_override: Path | None) -> Result[Settin
                 allow_remote=settings.allow_remote,
                 exclude=settings.exclude,
                 include_obsidian=settings.include_obsidian,
+                compiler_inference=settings.compiler_inference,
             )
         )
     return parsed

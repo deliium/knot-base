@@ -49,6 +49,18 @@ First-party `LICENSE` is **CC0-1.0**, a public dedication that is not OSI-approv
 is a project-release question, not permission to admit non-OSI dependencies. No public
 release claiming OSI licensing occurs in this plan.
 
+## Compiler and optional inference
+
+v1-05 adds no runtime package. Compilation uses the Python standard library, existing
+FTS5 retrieval and the existing parser/provenance contracts. The optional HTTP adapter
+uses CPython `http.client` and `ssl` over the platform TLS stack (PSF-licensed CPython;
+OpenSSL 3 is Apache-2.0 when present) and sends only an explicitly authorized,
+closed-schema chat-completions request. It is not required for local operation or tests,
+and no model weights, SDK, hosted database or proprietary binary ship. Any future local
+model runtime or library still needs exact hashes, SPDX/provenance, resource
+qualification, full transitive closure and lock/SBOM updates before admission. The
+first-party `CC0-1.0` release question remains separate from dependency qualification.
+
 ## SQLite / FTS5 admission
 
 Official SQLite and its bundled FTS5 implementation are **public domain**, not

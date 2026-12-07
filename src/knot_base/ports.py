@@ -22,6 +22,7 @@ from knot_base.domain.identity import (
     JobId,
     NoteId,
     Revision,
+    SourceId,
     VaultRelativePath,
 )
 from knot_base.domain.indexes import IndexFingerprint
@@ -108,6 +109,12 @@ class SourceStore(Protocol):
     def stage_local(self, content: bytes, media_type: str) -> Result[SourceRef]: ...
 
 
+class SourceByteReader(Protocol):
+    """Bounded content-addressed source lookup by its canonical source id."""
+
+    def read_by_id(self, source_id: SourceId, limit: int) -> Result[tuple[SourceRef, bytes]]: ...
+
+
 class SourceImporter(Protocol):
     def import_source(self, ref: SourceRef, raw: bytes) -> Result[ImportedSource]: ...
 
@@ -161,15 +168,26 @@ class StructuralIndex(Protocol):
     def fingerprint(self, note_id: NoteId, at: Revision) -> Result[IndexFingerprint]: ...
 
 
-class DerivedArtifactStore(Protocol):
+class DerivedArtifactReader(Protocol):
+    """Read-only derived-artifact lookup that never creates or chmods a root."""
+
     def read_json(self, key: CacheKey, limit: int) -> Result[dict[str, object] | None]: ...
-    def write_json(self, key: CacheKey, payload: dict[str, object], *, max_bytes: int) -> Result[None]: ...
     def read_bytes(self, key: CacheKey, limit: int) -> Result[bytes | None]: ...
+
+
+class DerivedArtifactStore(DerivedArtifactReader, Protocol):
+    def write_json(self, key: CacheKey, payload: dict[str, object], *, max_bytes: int) -> Result[None]: ...
     def write_bytes(self, key: CacheKey, content: bytes) -> Result[None]: ...
     def list_keys(self, prefix: CacheKey) -> Result[tuple[CacheKey, ...]]: ...
     def delete_key(self, key: CacheKey) -> Result[None]: ...
     def prune(self, prefix: CacheKey, keep_keys: tuple[CacheKey, ...]) -> Result[tuple[CacheKey, ...]]: ...
     def lock(self, key: CacheKey) -> AbstractContextManager[None]: ...
+
+
+class CompilerArtifactStore(DerivedArtifactStore, Protocol):
+    """Derived store seam with a stable crash-releasing advisory lock."""
+
+    def advisory_lock(self, key: CacheKey) -> AbstractContextManager[None]: ...
 
 
 class LexicalIndex(Protocol):
@@ -267,7 +285,9 @@ __all__ = [
     "BoundedKnowledgeGraph",
     "CacheStore",
     "ChangeApplier",
+    "CompilerArtifactStore",
     "ContextBuilder",
+    "DerivedArtifactReader",
     "DerivedArtifactStore",
     "DocumentParser",
     "EmbeddingProvider",
@@ -290,6 +310,7 @@ __all__ = [
     "RetrievalStrategy",
     "ReviewGateway",
     "SemanticIndex",
+    "SourceByteReader",
     "SourceImporter",
     "SourceStore",
     "StructuralIndex",

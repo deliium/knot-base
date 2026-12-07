@@ -165,6 +165,23 @@ to the vault or XDG. The offline demo is `bash ci/check-v1-03.sh`. See
 `docs/knowledge-model.md` for schema-v2 records, evidence trust boundaries and the
 storage-neutral row contract.
 
+## v1-05 compilation commands
+
+```text
+kb compile preview --vault ABS --note UUID [--json]
+kb compile stage --vault ABS --note UUID [--consent HASH] [--json]
+kb compile show --proposal ID --version N [--report|--note UUID] [--json]
+```
+
+`kb compile preview|stage|show` freezes one article or staged source, performs L0/L1
+retrieval, chooses CREATE/ENRICH/LINK/RECONCILE/SKIP, renders exact source slices and
+publishes a versioned local draft. It never writes canonical content. The offline demo is
+`bash ci/check-v1-05.sh`; unit and integration coverage lives in
+`tests/unit/test_compiler_*.py`, `tests/integration/test_compiler_cli.py` and the
+`tests/fixtures/compiler-vault` RU/EN article. Optional inference is off by default and
+requires a reviewed `[compiler.inference]` profile plus per-attempt `--consent`.
+See `docs/compiler.md`.
+
 ## v1-04 retrieval commands
 
 ```text

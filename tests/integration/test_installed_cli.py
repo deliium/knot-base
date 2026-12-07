@@ -79,6 +79,11 @@ def test_installed_wheel_is_clean_offline_and_uses_the_entry_point(tmp_path: Pat
     assert help_result.returncode == 0, help_result.stderr
     assert "usage: kb" in help_result.stdout
     assert "doctor" in help_result.stdout
+    assert "compile" in help_result.stdout
+
+    compile_help = run([str(kb), "compile", "--help"], cwd=scratch, env=env)
+    assert compile_help.returncode == 0, compile_help.stderr
+    assert "preview" in compile_help.stdout and "stage" in compile_help.stdout and "show" in compile_help.stdout
 
     version_result = run([str(kb), "version"], cwd=scratch, env=env)
     assert version_result.returncode == 0

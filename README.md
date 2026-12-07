@@ -32,12 +32,18 @@ kb index build --vault ABSOLUTE_PATH [--rebuild] [--dense off|local] [--json]
 kb search QUERY --vault ABSOLUTE_PATH [--level l0|l1|l2|l3] [--limit N] [--graph]
           [--note UUID] [--path REL] [--tag TAG] [--origin UUID] [--context-tokens N] [--json]
 kb graph path --from ENDPOINT --to ENDPOINT --vault ABSOLUTE_PATH [--max-hops N] [--json]
+kb compile preview --vault ABSOLUTE_PATH (--note UUID [--identity continue|archive] | --source SOURCE_ID)
+                   [--graph] [--provider offline|openai-local|deepseek] [--synthetic] [--json]
+kb compile stage   ... [--consent SHA256 ...] [--resume] [--json]
+kb compile show    --proposal ID --version N [--vault ABSOLUTE_PATH] [--json] [--report | --note UUID]
 ```
 
-All `vault` and `source` commands are read-only with respect to the vault. Structural
-artifacts and staged sources live under XDG cache/data. UUID drafts are **proposals**, not
-applied changes; v1-05 performs reviewed application. PDF/DOCX import is unavailable
-until `docs/source-adapter-qualification.md` records an adopted, tested adapter.
+All `vault`, `source`, `search`, `graph` and `compile` commands are read-only with
+respect to the vault. Structural artifacts, staged sources, compiler checkpoints and
+draft envelopes live under XDG cache/data. UUID drafts and compiled notes are
+**proposals**, not applied changes; the later v1-06 apply workflow performs reviewed
+canonical application. PDF/DOCX import is unavailable until
+`docs/source-adapter-qualification.md` records an adopted, tested adapter.
 
 `kb knowledge` commands are also read-only: they validate portable `.knowledge/` records,
 rebuild a bounded in-memory graph and print confirmed paths or inert candidates. `export`
@@ -49,6 +55,14 @@ contains sensitive vault data; `check-import` never writes. See
 strictly budgeted, cited context; `kb graph path` reads the confirmed graph and works
 without any lexical index. Search text, snippets and paths never appear in stderr logs.
 See [`docs/retrieval.md`](docs/retrieval.md).
+
+`kb compile` freezes one rich article or staged source, proposes an overview plus linked
+concept/method/reference notes, preserves protected source bytes and emits a complete
+element-level lineage/coverage report. It stages only an immutable local draft; no
+canonical note or asset changes. The default path is offline. Optional inference requires
+an explicit reviewed profile, per-attempt consent and a closed JSON contract. See
+[`docs/compiler.md`](docs/compiler.md) and
+[`docs/v1-05-v1-06-handoff.md`](docs/v1-05-v1-06-handoff.md).
 
 - `kb doctor` is read-only. It inspects Python/Linux prerequisites, XDG paths, local
   configuration, vault selection and optional capabilities. It never scans notes,
@@ -100,18 +114,14 @@ attachments and approved `.knowledge/` metadata live in the vault; see
 
 ## v1 and v2 boundaries
 
-The foundation is a functional, safe CLI. Later v1 plans will add these command
-surfaces — they are **not** guarantees of the current build:
+The foundation plus v1-02 through v1-05 form a functional, safe CLI. Later v1 plans will
+add these command surfaces — they are **not** guarantees of the current build:
 
 ```text
-kb vault inspect
-kb source stage <path>
 kb analyze <source>
 kb proposals list|show|review
 kb apply <proposal>
 kb recover
-kb index rebuild
-kb search <query>
 kb sync status
 ```
 

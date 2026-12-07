@@ -42,6 +42,8 @@ NEW_DOMAIN_MODULES = (
     "segmentation.py",
     "manifest.py",
     "links.py",
+    "compilation.py",
+    "compilation_codec.py",
 )
 WRITER_CAPABILITIES = {"ChangeApplier", "ApprovalGateway", "ApplyPermit"}
 
@@ -74,6 +76,9 @@ def test_new_domain_modules_do_not_import_edges_runtime_or_logging() -> None:
 
 
 def test_retrieval_interfaces_cannot_reach_the_canonical_writer() -> None:
+    from knot_base.application.compiler import CompilerService
+    from knot_base.ports import CompilerArtifactStore, LLMProvider, SourceByteReader
+
     for protocol in (
         DocumentParser,
         StructuredDocumentParser,
@@ -84,6 +89,10 @@ def test_retrieval_interfaces_cannot_reach_the_canonical_writer() -> None:
         LexicalIndex,
         SemanticIndex,
         GraphIndex,
+        CompilerArtifactStore,
+        SourceByteReader,
+        LLMProvider,
+        CompilerService,
     ):
         rendered = _annotations(protocol)
         assert not any(capability in rendered for capability in WRITER_CAPABILITIES)

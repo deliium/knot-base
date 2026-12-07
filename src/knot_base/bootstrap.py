@@ -9,16 +9,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from knot_base.adapters.derived_store import DerivedStore
+from knot_base.adapters.derived_store import DerivedStore, DerivedStoreReader
 from knot_base.adapters.git_probe import RuntimeGitProbe
 from knot_base.adapters.importers import ImporterRegistry, default_registry
 from knot_base.adapters.knowledge_reader import KnowledgeReadSession
+from knot_base.adapters.llm_http import HttpChatCompletions
 from knot_base.adapters.markdown_parser import ObsidianMarkdownParser
 from knot_base.adapters.note_reader import VaultNoteReader
 from knot_base.adapters.retrieval_fts import FtsRetrievalIndex
-from knot_base.adapters.source_store import LocalSourceStore
+from knot_base.adapters.source_store import LocalSourceReader, LocalSourceStore
 from knot_base.adapters.vault_scan import FileSystemVaultInventoryProvider
 from knot_base.adapters.vector_store import FileVectorStore
+from knot_base.domain.compilation import InferenceProfile
 from knot_base.domain.records import EmbeddingModelInfo, EmbeddingRequest, LLMReply, LLMRequest, Vector
 from knot_base.domain.results import Ok, Result, err, ok
 from knot_base.ports import (
@@ -197,6 +199,33 @@ def compose_parser() -> ObsidianMarkdownParser:
 
 def compose_source_store(store: DerivedStore) -> LocalSourceStore:
     return LocalSourceStore(store)
+
+
+def compose_compiler_reader(paths: XdgPaths, vault: Path) -> Result[DerivedStoreReader]:
+    """Bind a read-only derived reader that never creates or repairs XDG state."""
+
+    isolated = check_isolated(paths, vault)
+    if not isinstance(isolated, Ok):
+        return isolated
+    validated = validate_app_dirs(paths)
+    if not isinstance(validated, Ok):
+        return validated
+    return ok(DerivedStoreReader(paths.data))
+
+
+def compose_compiler_cache(paths: XdgPaths, vault: Path) -> Result[tuple[DerivedStore, DerivedStoreReader]]:
+    store = compose_derived_store(paths, vault, area="data")
+    if not isinstance(store, Ok):
+        return store
+    return ok((store.value, DerivedStoreReader(paths.data)))
+
+
+def compose_source_reader(reader: DerivedStoreReader) -> LocalSourceReader:
+    return LocalSourceReader(reader)
+
+
+def compose_llm(profile: InferenceProfile, secret: str | None) -> HttpChatCompletions:
+    return HttpChatCompletions(profile, api_key=secret)
 
 
 def compose_importers(parser: ObsidianMarkdownParser) -> ImporterRegistry:

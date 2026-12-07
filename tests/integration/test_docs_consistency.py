@@ -12,6 +12,9 @@ COMMANDS = (
     "knowledge lint",
     "knowledge path",
     "knowledge export",
+    "compile preview",
+    "compile stage",
+    "compile show",
 )
 
 
