@@ -7,7 +7,7 @@ from typing import Literal, cast
 
 from knot_base.domain.diagnostics import Diagnostic, DiagnosticCode
 from knot_base.domain.identity import NoteId, VaultRelativePath
-from knot_base.domain.markdown import InlineRef, MarkdownDocument
+from knot_base.domain.markdown import InlineRef, MarkdownDocument, WikilinkTarget
 from knot_base.domain.structure import AssetHash, SourceSpan
 from knot_base.domain.vault import InventoryEntry, VaultInventory
 
@@ -337,6 +337,47 @@ def _resolve(
     if is_embed and target_kind == "note":
         diagnostics.append(_diagnostic("transclusion_not_expanded", source, ref.span, target))
     return result(target_kind, chosen, method, tuple(diagnostics), heading_status, block_status)
+
+
+def resolve_inline_ref(
+    context: LinkContext,
+    identity_by_path: tuple[tuple[VaultRelativePath, NoteId], ...],
+    source: VaultRelativePath,
+    ref: InlineRef,
+) -> ResolvedLink:
+    """Resolve exactly one inline reference against an already-built context."""
+
+    identities = {path.value: note_id for path, note_id in identity_by_path}
+    if ref.kind in {"wikilink", "embed"} and ref.wikilink is not None:
+        target = ref.wikilink.path_part
+        heading = ref.wikilink.heading
+        block_id = ref.wikilink.block_id
+        is_embed = ref.kind == "embed"
+    elif ref.kind in {"markdown_link", "image"} and ref.markdown_link is not None:
+        target = ref.markdown_link.destination
+        heading = None
+        block_id = None
+        is_embed = ref.kind == "image"
+    else:
+        raise ValueError("inline reference is not resolvable")
+    return _resolve(context, identities, source, ref, target, heading, block_id, is_embed)
+
+
+def resolve_wikilink(
+    context: LinkContext,
+    identity_by_path: tuple[tuple[VaultRelativePath, NoteId], ...],
+    source: VaultRelativePath,
+    target: str,
+    span: SourceSpan,
+    *,
+    heading: str | None = None,
+    block_id: str | None = None,
+) -> ResolvedLink:
+    """Resolve one wikilink query without re-scanning the whole vault."""
+
+    identities = {path.value: note_id for path, note_id in identity_by_path}
+    ref = InlineRef(kind="wikilink", span=span, wikilink=WikilinkTarget(target, heading, block_id))
+    return _resolve(context, identities, source, ref, target, heading, block_id, False)
 
 
 def resolve_links(

@@ -78,6 +78,18 @@ DiagnosticCode = Literal[
     "checkpoint_discarded",
     "cache_corrupt",
     "cache_size_exceeded",
+    "orphan_evidence",
+    "stale_source_anchor",
+    "invalid_evidence",
+    "invalid_verification",
+    "knowledge_conflict",
+    "unsupported_relation_type",
+    "invalid_knowledge_timestamp",
+    "contradictory_claims",
+    "legacy_record_needs_review",
+    "invalid_knowledge_record",
+    "unsupported_knowledge_schema",
+    "knowledge_limit",
 ]
 
 

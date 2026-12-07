@@ -7,12 +7,13 @@ adapter never receives a write capability and never mutates the vault.
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from knot_base.domain.diagnostics import Diagnostic, DiagnosticBag, DiagnosticCode
 from knot_base.domain.identity import ContentHash, VaultRelativePath
 from knot_base.domain.limits import MAX_NOTE_BYTES
-from knot_base.domain.results import Ok, Result, ok
+from knot_base.domain.results import Ok, Result, err, ok
 from knot_base.domain.vault import (
     INVENTORY_SCHEMA_VERSION,
     InventoryEntry,
@@ -25,6 +26,8 @@ from knot_base.domain.vault import (
 from knot_base.runtime.paths import identify_vault
 from knot_base.runtime.safe_read import hash_regular, open_root
 from knot_base.runtime.safe_walk import WalkedNode, walk_nodes
+
+Reserve = Callable[[int], bool]
 
 
 def _kind_for(path: VaultRelativePath, include_obsidian: bool) -> InventoryEntryKind:
@@ -48,22 +51,51 @@ class FileSystemVaultInventoryProvider:
         if not isinstance(identity, Ok):
             return identity
         vault = identity.value
-
         with open_root(vault.root) as root_fd:
-            root_metadata = os.fstat(root_fd)
-            walked = walk_nodes(root_fd, rules)
-            if not isinstance(walked, Ok):
-                return walked
-            result = walked.value
-            bag = DiagnosticBag()
-            bag.extend(result.diagnostics)
-            entries: list[InventoryEntry] = []
+            return self.scan_fd(root_fd, rules)
 
-            for node in result.nodes:
-                if node.entry_type == "dir":
-                    continue
-                entry = self._entry_for(node, rules, root_fd, root_metadata.st_dev, bag)
-                entries.append(entry)
+    def scan_fd(
+        self,
+        root_fd: int,
+        rules: InventoryRules,
+        *,
+        hash_paths: frozenset[str] | None = None,
+        reserve: Reserve | None = None,
+    ) -> Result[VaultInventory]:
+        """Scan through an already-open root descriptor.
+
+        ``hash_paths`` restricts which entries are hashed; ``None`` hashes everything the
+        rules allow. ``reserve`` is charged the file size before every hash so callers can
+        enforce a cumulative read budget without relying on wall-clock timing.
+        """
+
+        try:
+            root_metadata = os.fstat(root_fd)
+        except OSError:
+            return err("IO_FAILURE")
+        walked = walk_nodes(root_fd, rules)
+        if not isinstance(walked, Ok):
+            return walked
+        result = walked.value
+        bag = DiagnosticBag()
+        bag.extend(result.diagnostics)
+        entries: list[InventoryEntry] = []
+
+        for node in result.nodes:
+            if node.entry_type == "dir":
+                continue
+            entry = self._entry_for(
+                node,
+                rules,
+                root_fd,
+                root_metadata.st_dev,
+                bag,
+                hash_paths,
+                reserve,
+            )
+            if entry is None:
+                return err("INVALID_ARGUMENT")
+            entries.append(entry)
 
         entries.sort(key=lambda item: item.path.value)
         return ok(
@@ -84,7 +116,9 @@ class FileSystemVaultInventoryProvider:
         root_fd: int,
         root_device: int,
         bag: DiagnosticBag,
-    ) -> InventoryEntry:
+        hash_paths: frozenset[str] | None,
+        reserve: Reserve | None,
+    ) -> InventoryEntry | None:
         if node.entry_type == "symlink":
             return InventoryEntry(path=node.path, kind="symlink", size=node.size, link_count=node.link_count)
         if node.entry_type == "special":
@@ -97,9 +131,12 @@ class FileSystemVaultInventoryProvider:
         if kind == "note" and node.size > MAX_NOTE_BYTES:
             bag.add(Diagnostic("note_too_large", "warning", path=node.path))
 
+        selected = hash_paths is None or node.path.value in hash_paths
         content_hash: ContentHash | None = None
-        if node.link_count == 1 and node.device == root_device:
+        if selected and node.link_count == 1 and node.device == root_device:
             if node.size <= rules.max_hash_bytes:
+                if reserve is not None and not reserve(node.size):
+                    return None
                 hashed = hash_regular(root_fd, node.path, limit=rules.max_hash_bytes)
                 if isinstance(hashed, Ok):
                     content_hash = hashed.value

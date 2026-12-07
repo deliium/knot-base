@@ -70,6 +70,13 @@ class GuardedNoteReader(Protocol):
     def read(self, path: VaultRelativePath, limit: int) -> Result[bytes]: ...
 
 
+class PinnedKnowledgeReadSession(Protocol):
+    """Read-only session that keeps one vault root pinned across observations."""
+
+    def scan(self, rules: InventoryRules, *, hash_paths: frozenset[str] | None = None) -> Result[VaultInventory]: ...
+    def validate_root(self) -> Result[None]: ...
+
+
 class GitProbe(Protocol):
     def probe(self, root: Path) -> Result[GitState]: ...
 
