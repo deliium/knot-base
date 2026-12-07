@@ -183,6 +183,52 @@ def test_archive_mode_keeps_exact_original_and_never_writes(tmp_path: Path) -> N
     assert hashes(vault) == before
 
 
+def test_staged_source_import_stages_a_read_only_draft(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    vault = _vault(tmp_path)
+    before = hashes(vault)
+    source = tmp_path / "imported.md"
+    source.write_text(
+        "# Imported\n\nA staged paragraph with `code` and a safe asset.\n\n![[assets/diagram.png|Imported diagram]]\n",
+        encoding="utf-8",
+    )
+    code, stdout, stderr = invoke(["source", "import", "--file", str(source), "--json"], home)
+    assert code == 0, stderr
+    source_id = json.loads(stdout)["source"]["source_id"]
+    assert invoke(["index", "build", "--vault", str(vault), "--json"], home)[0] == 0
+    code, stdout, stderr = invoke(
+        ["compile", "stage", "--vault", str(vault), "--source", source_id, "--json"],
+        home,
+    )
+    assert code == 0, stderr
+    result = json.loads(stdout)["result"]
+    assert result["status"] in {"draft", "blocked"}
+    if result["status"] == "draft":
+        note_id = next(item["note_id"] for item in result["operations"] if item["note_id"])
+        code, stdout, _stderr = invoke(
+            [
+                "compile",
+                "show",
+                "--vault",
+                str(vault),
+                "--proposal",
+                result["proposal_id"],
+                "--version",
+                str(result["version"]),
+                "--note",
+                note_id,
+                "--json",
+            ],
+            home,
+        )
+        assert code == 0
+        markdown = json.loads(stdout)["result"]["markdown"]
+        assert "staged paragraph" in markdown
+        assert "![[assets/diagram.png|Imported diagram]]" in markdown
+    assert hashes(vault) == before
+
+
 def test_preview_without_index_or_xdg_does_not_create_state(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()

@@ -7,8 +7,10 @@ proposal instead of being reported as lossless.
 
 from __future__ import annotations
 
-from typing import cast
+import re
+from typing import Literal, cast
 
+from knot_base.domain.changes import MAX_MAPPINGS, EvidenceMapping
 from knot_base.domain.compilation import (
     COVERAGE_SCHEMA_VERSION,
     CompilationSnapshot,
@@ -20,9 +22,13 @@ from knot_base.domain.compilation import (
     RenderDraft,
     coverage_report_hash,
 )
+from knot_base.domain.identity import SourceId
+from knot_base.domain.records import ByteSpan, EvidenceRef
 from knot_base.domain.results import Issue, Result, Severity, ok
 
 _EXTERNAL_PREFIXES = ("http://", "https://", "ftp://", "obsidian://", "file://", "data:", "mailto:")
+_FOOTNOTE_REF = re.compile(r"\[\^([^\]\s]+)\](?!:)")
+_FOOTNOTE_DEF = re.compile(r"(?m)^\[\^([^\]\s]+)\]:")
 
 
 def _destinations(
@@ -106,6 +112,72 @@ def _wikilinks(raw: bytes) -> tuple[str, ...]:
     return tuple(sorted(set(targets)))
 
 
+def evidence_mappings_for(
+    snapshot: CompilationSnapshot,
+    report: CoverageReport,
+) -> tuple[EvidenceMapping, ...]:
+    """Project verified exact destinations to the portable ``EvidenceMapping`` subset.
+
+    The richer report keeps quoted, synthesized, omitted and unresolved material; only
+    exact-byte retained/relocated/quoted destinations are claimed as preserved.
+    """
+
+    mappings: list[EvidenceMapping] = []
+    seen: set[tuple[str, str, int, int, str]] = set()
+    for row in report.rows:
+        if row.disposition not in {"retained", "relocated", "quoted"}:
+            continue
+        source_id = SourceId(str(row.note_id)) if row.note_id is not None else row.source_id
+        if source_id is None:
+            continue
+        disposition: Literal["preserved", "relocated"] = "relocated" if row.disposition == "relocated" else "preserved"
+        source_ref = EvidenceRef(
+            source_id=source_id,
+            source_hash=row.source_hash,
+            locator=ByteSpan(row.span.start_byte, row.span.end_byte),
+        )
+        for destination in row.destinations:
+            key = (
+                str(source_id),
+                destination.path.value,
+                destination.start_byte,
+                destination.end_byte,
+                disposition,
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            mappings.append(
+                EvidenceMapping(
+                    evidence=source_ref,
+                    output_path=destination.path,
+                    output_locator=ByteSpan(destination.start_byte, destination.end_byte),
+                    disposition=disposition,
+                )
+            )
+            if len(mappings) >= MAX_MAPPINGS:
+                return tuple(mappings)
+    return tuple(mappings)
+
+
+def _check_footnotes(rendered: RenderDraft) -> tuple[Issue, ...]:
+    issues: list[Issue] = []
+    notes = [*rendered.outputs, *([rendered.archive] if rendered.archive is not None else [])]
+    for note in notes:
+        text = note.raw.decode("utf-8", errors="replace")
+        references = set(_FOOTNOTE_REF.findall(text))
+        definitions = set(_FOOTNOTE_DEF.findall(text))
+        for missing in sorted(references - definitions):
+            issues.append(
+                Issue(
+                    "COMPILER_FOOTNOTE_UNRESOLVED",
+                    "blocking",
+                    f"{note.note_id}:{missing}",
+                )
+            )
+    return tuple(issues)
+
+
 def validate_lineage(snapshot: CompilationSnapshot, rendered: RenderDraft) -> Result[CoverageReport]:
     rows: list[LineageRow] = []
     issues: list[Issue] = []
@@ -167,6 +239,10 @@ def validate_lineage(snapshot: CompilationSnapshot, rendered: RenderDraft) -> Re
         except UnicodeDecodeError:
             issues.append(Issue("COMPILER_INVALID_UTF8", "blocking", str(rendered.archive.note_id)))
             exact_ok = False
+    footnote_issues = _check_footnotes(rendered)
+    if footnote_issues:
+        exact_ok = False
+        issues.extend(footnote_issues)
     if rendered.blocked:
         exact_ok = False
         issues.append(Issue("COMPILER_ARCHIVE_BLOCKED", "blocking", "archive"))
@@ -243,4 +319,4 @@ def validate_lineage(snapshot: CompilationSnapshot, rendered: RenderDraft) -> Re
     )
 
 
-__all__ = ["validate_lineage"]
+__all__ = ["evidence_mappings_for", "validate_lineage"]

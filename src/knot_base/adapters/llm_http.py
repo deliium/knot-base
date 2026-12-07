@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import http.client
 import json
+import multiprocessing
 import ssl
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 from knot_base.domain.compilation import InferenceProfile
@@ -79,6 +81,50 @@ def _default_transport(request: TransportRequest) -> tuple[int, dict[str, str], 
         connection.close()
 
 
+def _child_send(connection: Any, function: Transport, request: TransportRequest) -> None:
+    try:
+        status, headers, body = function(request)
+        connection.send(("ok", status, headers, body))
+    except BaseException as exc:
+        connection.send(("error", type(exc).__name__))
+    finally:
+        connection.close()
+
+
+def run_supervised(
+    function: Transport,
+    request: TransportRequest,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> tuple[int, dict[str, str], bytes]:
+    """Run one transport call in a killable child so a blocked socket cannot hang CLI."""
+
+    context = multiprocessing.get_context("fork")
+    parent, child = context.Pipe(duplex=False)
+    process = context.Process(target=_child_send, args=(child, function, request), daemon=True)
+    process.start()
+    child.close()
+    try:
+        if not parent.poll(timeout):
+            raise OSError("transport deadline exceeded")
+        message = parent.recv()
+    finally:
+        if process.is_alive():
+            process.terminate()
+            process.join(2.0)
+        parent.close()
+        process.join(0.1)
+    if not isinstance(message, tuple) or not message or message[0] != "ok":
+        raise OSError("transport failed")
+    _kind, status, headers, body = message
+    if type(status) is not int or not isinstance(headers, dict) or not isinstance(body, bytes):
+        raise OSError("transport returned an invalid result")
+    return status, headers, body
+
+
+def _supervised_default_transport(request: TransportRequest) -> tuple[int, dict[str, str], bytes]:
+    return run_supervised(_default_transport, request, DEFAULT_TIMEOUT_SECONDS)
+
+
 class HttpChatCompletions:
     """Sequential, non-streaming chat-completions provider with exact-body sends."""
 
@@ -92,7 +138,7 @@ class HttpChatCompletions:
         self._profile = profile
         self._endpoint = _validate_endpoint(profile)
         self._api_key = api_key
-        self._transport = transport if transport is not None else _default_transport
+        self._transport = transport if transport is not None else _supervised_default_transport
 
     def complete(self, request: LLMRequest) -> Result[LLMReply]:
         if request.model != self._profile.model:
@@ -151,4 +197,10 @@ class HttpChatCompletions:
         return ok(LLMReply(content, model))
 
 
-__all__ = ["MAX_RESPONSE_BYTES", "HttpChatCompletions", "Transport", "TransportRequest"]
+__all__ = [
+    "MAX_RESPONSE_BYTES",
+    "HttpChatCompletions",
+    "Transport",
+    "TransportRequest",
+    "run_supervised",
+]

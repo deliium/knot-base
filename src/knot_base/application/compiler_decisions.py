@@ -153,6 +153,37 @@ def _decision(
     )
 
 
+def _suggestion_allowed(
+    snapshot: CompilationSnapshot,
+    topic: GroundedTopic,
+    action: CompilationAction,
+    *,
+    created: int,
+    limits: CompilationLimits,
+) -> bool:
+    """A suggestion may only confirm a decision the deterministic rules already permit.
+
+    Model output is an untrusted hint: it cannot turn stale, partial, ambiguous or
+    low-value material into an actionable note, and it cannot exceed the run budget.
+    """
+
+    if topic.status in {"stale", "unavailable", "partial"}:
+        return False
+    if not topic.group.heading_path:
+        return False
+    if action == "SKIP":
+        return True
+    if action == "CREATE":
+        return (
+            topic.status == "empty" and snapshot.complete and topic.group.substantive and created < limits.max_new_notes
+        )
+    if action in {"ENRICH", "LINK"}:
+        return _unique_target(topic, snapshot.note_id) is not None
+    if action == "RECONCILE":
+        return _dated_conflict(topic.group.text)
+    return False
+
+
 def decide_topics(
     snapshot: CompilationSnapshot,
     grounded_topics: tuple[GroundedTopic, ...],
@@ -168,14 +199,25 @@ def decide_topics(
             decisions.append(_decision("SKIP", topic, reason="preamble_stays_in_overview", status="skipped"))
             continue
         suggestion = _suggestion_for(group.key, suggestions)
-        if suggestion is not None and suggestion.kind == "action" and suggestion.action is not None:
+        if (
+            suggestion is not None
+            and suggestion.kind == "action"
+            and suggestion.action is not None
+            and _suggestion_allowed(
+                snapshot,
+                topic,
+                suggestion.action,
+                created=created,
+                limits=active_limits,
+            )
+        ):
             action = suggestion.action
             decisions.append(
                 _decision(
                     action,
                     topic,
                     reason="authorized_inference_suggestion",
-                    target_note_id=_unique_target(topic, snapshot.note_id) if action == "ENRICH" else None,
+                    target_note_id=_unique_target(topic, snapshot.note_id) if action in {"ENRICH", "LINK"} else None,
                     origin="inferred_relationship",
                     explicit=False,
                     status="proposed",

@@ -55,9 +55,14 @@ Rendering copies source slices byte-for-byte, including table rows and alignment
 code, Mermaid, formulas, image embeds/captions, callouts and footnote/citation context.
 Generated framing (a new frontmatter, signposts, link lines) is tagged separately.
 
-The coverage report records every source element as `retained`, `relocated`, `quoted`,
-`synthesized`, `omitted_with_reason` or `unresolved`, with destinations measured on the
-actual output bytes. Status is one of:
+The coverage report classifies every source element as `retained`, `relocated` or
+`unresolved`, with destinations measured on the actual output bytes. The report type also
+reserves `quoted`, `synthesized` and `omitted_with_reason` for renderers that explicitly
+quote, synthesize or justify omission; the current renderer blocks unresolved material
+instead of claiming an omission. A copied footnote reference without a local definition in
+the same output note blocks the draft. Exact `retained`/`relocated`/`quoted` destinations
+are projected into `ChangeSet.evidence_mappings`; richer states remain in the report.
+Status is one of:
 
 - `verified_bytes` — every source element maps to an exact byte copy and no warning
   remains;
@@ -75,8 +80,11 @@ index and the confirmed graph only. No credentials are read and no socket is ope
 
 An optional `[compiler.inference]` profile can prepare a bounded OpenAI-compatible local
 or DeepSeek-compatible request. `openai-local` requires a literal loopback origin;
-`deepseek` requires an explicit HTTPS origin, `allow_remote = true` and a positive cost
-ceiling. Only loopback is accepted for HTTP. Every first attempt and optional retry has
+`deepseek` requires an explicit HTTPS origin, `allow_remote = true`, a positive cost
+ceiling and positive `cost_micros_per_request`/`cost_micros_per_output_token` rates so the
+worst-case reservation is enforceable before a send. Only loopback is accepted for HTTP.
+The transport runs in a killable child with a 10 s attempt deadline and a 30 s invocation
+deadline. Every first attempt and optional retry has
 its own digest; `stage --consent <digest>` is required per attempt. A preview emits
 digests and redaction counts without sending. Provider replies are inert JSON suggestions
 with a closed schema; they cannot carry paths, tools, canonical IDs, Markdown operations

@@ -9,7 +9,12 @@ from __future__ import annotations
 
 import uuid
 
-from knot_base.application.compiler_cache import CompilerCache
+from knot_base.application.compiler_cache import (
+    CompilerCache,
+    decisions_from_payload,
+    decisions_to_payload,
+    stage_key,
+)
 from knot_base.application.compiler_decisions import decide_topics
 from knot_base.application.compiler_draft import stage_compilation
 from knot_base.application.compiler_inference import build_inference_preview, infer
@@ -31,7 +36,7 @@ from knot_base.domain.compilation import (
     TopicDecision,
 )
 from knot_base.domain.identity import ContentHash, NoteId
-from knot_base.domain.results import Err, Result, ok
+from knot_base.domain.results import Err, Ok, Result, ok
 from knot_base.ports import (
     GuardedNoteReader,
     LLMProvider,
@@ -101,6 +106,23 @@ class CompilerService:
         if isinstance(snapshot_result, Err):
             return snapshot_result
         snapshot = snapshot_result.value
+        decisions_key = stage_key(
+            snapshot,
+            "decisions",
+            extra={
+                "generation": self._view.generation,
+                "graph": self._allow_graph,
+                "compiler_schema": 1,
+            },
+        )
+        if not use_inference:
+            cached = self._cache.load_checkpoint(decisions_key)
+            # Disposable checkpoints are best-effort: an absent, unsafe or unreadable
+            # cache is a miss and never trusted. Draft data still fails closed in show.
+            if isinstance(cached, Ok) and cached.value is not None:
+                decoded = decisions_from_payload(cached.value.payload.get("decisions"))
+                if isinstance(decoded, Ok):
+                    return ok((snapshot, decoded.value, None))
         grounded = gather_grounded_topics(
             snapshot,
             self._search,
@@ -110,6 +132,14 @@ class CompilerService:
         if isinstance(grounded, Err):
             return grounded
         decisions = decide_topics(snapshot, grounded.value, limits=self._limits)
+        if not use_inference:
+            # Checkpoints are rebuildable: a failed write must not fail the compile.
+            self._cache.store_checkpoint(
+                decisions_key,
+                "decisions",
+                snapshot.key,
+                {"decisions": decisions_to_payload(decisions)},
+            )
         inference_preview: InferencePreview | None = None
         if use_inference:
             if self._profile is None or self._provider is None:

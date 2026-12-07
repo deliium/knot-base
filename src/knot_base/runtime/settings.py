@@ -29,6 +29,8 @@ ALLOWED_INFERENCE_KEYS = {
     "credential_env",
     "max_requests",
     "max_cost_micros",
+    "cost_micros_per_request",
+    "cost_micros_per_output_token",
 }
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
@@ -92,6 +94,8 @@ def _parse_inference(value: object, allow_remote: bool) -> Result[InferenceProfi
         ("max_output_tokens", 1024, 1024),
         ("max_requests", 2, 4),
         ("max_cost_micros", 0, 2_000_000_000),
+        ("cost_micros_per_request", 0, 2_000_000_000),
+        ("cost_micros_per_output_token", 0, 2_000_000_000),
     ):
         raw_limit = value.get(key, default)
         if type(raw_limit) is not int or raw_limit < 0 or raw_limit > upper:
@@ -99,7 +103,11 @@ def _parse_inference(value: object, allow_remote: bool) -> Result[InferenceProfi
         limits[key] = raw_limit
     if limits["max_input_bytes"] <= 0 or limits["max_output_tokens"] <= 0 or limits["max_requests"] <= 0:
         return err("INVALID_CONFIG")
-    if backend == "deepseek" and (not allow_remote or limits["max_cost_micros"] <= 0):
+    if backend == "deepseek" and (
+        not allow_remote
+        or limits["max_cost_micros"] <= 0
+        or limits["cost_micros_per_request"] + limits["cost_micros_per_output_token"] <= 0
+    ):
         return err("INVALID_CONFIG")
     return Ok(
         InferenceProfile(
@@ -112,6 +120,8 @@ def _parse_inference(value: object, allow_remote: bool) -> Result[InferenceProfi
             credential_env=credential_env,
             max_requests=limits["max_requests"],
             max_cost_micros=limits["max_cost_micros"],
+            cost_micros_per_request=limits["cost_micros_per_request"],
+            cost_micros_per_output_token=limits["cost_micros_per_output_token"],
         )
     )
 

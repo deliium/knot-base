@@ -15,6 +15,7 @@ from knot_base.domain.compilation import (
     ConfidenceBasis,
     GroundedStatus,
     GroundedTopic,
+    Suggestion,
     TopicGroup,
 )
 from knot_base.domain.retrieval_index import VerifiedCitation
@@ -48,6 +49,7 @@ def grounded(
     confidence: ConfidenceBasis,
     citations: tuple[VerifiedCitation, ...] = (),
     self_hits: int = 0,
+    diagnostics: tuple[str, ...] = (),
 ) -> GroundedTopic:
     return GroundedTopic(
         group=group(snapshot, heading),
@@ -58,6 +60,7 @@ def grounded(
         self_hits=self_hits,
         status=status,
         confidence=confidence,
+        diagnostics=diagnostics,
     )
 
 
@@ -133,6 +136,46 @@ def test_failed_retrieval_blocks_decisions_without_fabricating_actions() -> None
     assert all(topic.status == "unavailable" for topic in topics)
     decisions = decide_topics(snapshot, topics)
     assert all(item.action == "SKIP" for item in decisions)
+
+
+def test_inference_suggestion_cannot_override_stale_evidence() -> None:
+    snapshot = snapshot_for()
+    topic = grounded(
+        snapshot,
+        "Comparison tables",
+        status="stale",
+        confidence="unresolved",
+        diagnostics=("STALE_REVISION",),
+    )
+    suggestion = Suggestion(kind="action", topic_key=topic.group.key, action="CREATE")
+    decisions = decide_topics(snapshot, (topic,), (suggestion,))
+    assert decisions[0].action == "SKIP"
+    assert decisions[0].reason == "stale_evidence"
+    assert decisions[0].origin == "original_evidence"
+
+
+def test_inference_suggestion_cannot_exceed_new_note_budget() -> None:
+    snapshot = snapshot_for()
+    first = grounded(snapshot, "Comparison tables", status="empty", confidence="unresolved")
+    second = grounded(snapshot, "Method", status="empty", confidence="unresolved")
+    suggestion = Suggestion(kind="action", topic_key=second.group.key, action="CREATE")
+    decisions = decide_topics(
+        snapshot,
+        (first, second),
+        (suggestion,),
+        CompilationLimits(max_new_notes=1),
+    )
+    assert [item.action for item in decisions] == ["CREATE", "SKIP"]
+    assert decisions[1].reason == "new_note_budget_exhausted"
+
+
+def test_inference_suggestion_requires_a_unique_enrich_target() -> None:
+    snapshot = snapshot_for()
+    topic = grounded(snapshot, "Comparison tables", status="empty", confidence="exact_alias")
+    suggestion = Suggestion(kind="action", topic_key=topic.group.key, action="ENRICH")
+    decisions = decide_topics(snapshot, (topic,), (suggestion,))
+    assert decisions[0].action == "SKIP"
+    assert decisions[0].reason == "ambiguous_duplicate_title"
 
 
 def test_no_standalone_value_skips_single_paragraph() -> None:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Literal, cast
 
 from knot_base.domain.compilation import (
@@ -42,6 +43,7 @@ _ALLOWED_ROLES = frozenset({"overview", "concept", "method", "reference"})
 _MAX_SUGGESTIONS = 100
 _MAX_TOPIC_KEY = 128
 _MAX_EVIDENCE_KEYS = 64
+_INVOCATION_DEADLINE_SECONDS = 30.0
 _SYSTEM_PROMPT = (
     "You are an offline knowledge-compiler assistant. Return one JSON object with a "
     "single key 'suggestions' whose value is an array. Each suggestion has keys "
@@ -141,7 +143,7 @@ def build_inference_preview(
     selected = unresolved[:2]
     endpoint = _endpoint(profile)
     attempts: list[InferenceAttempt] = []
-    firsts: list[tuple[bytes, tuple[str, ...], int, int]] = []
+    firsts: list[tuple[bytes, tuple[str, ...], int, int, int]] = []
     for topic in selected:
         excerpt_text = topic.group.text[: profile.max_input_bytes // 2]
         redacted, redactions = _redact(excerpt_text, secret)
@@ -157,8 +159,9 @@ def build_inference_preview(
                 }
             )
         )
-        firsts.append((body, evidence_keys, redactions, profile.max_output_tokens))
-    for body, evidence_keys, redactions, max_tokens in firsts:
+        cost = profile.cost_micros_per_request + profile.cost_micros_per_output_token * profile.max_output_tokens
+        firsts.append((body, evidence_keys, redactions, profile.max_output_tokens, cost))
+    for body, evidence_keys, redactions, max_tokens, cost in firsts:
         attempts.append(
             InferenceAttempt(
                 ordinal=1,
@@ -167,10 +170,11 @@ def build_inference_preview(
                 source_refs=evidence_keys,
                 redaction_count=redactions,
                 max_output_tokens=max_tokens,
+                cost_micros=cost,
             )
         )
     retry_budget = profile.max_requests - len(attempts)
-    for body, evidence_keys, redactions, max_tokens in firsts:
+    for body, evidence_keys, redactions, max_tokens, cost in firsts:
         if retry_budget <= 0:
             break
         attempts.append(
@@ -181,6 +185,7 @@ def build_inference_preview(
                 source_refs=evidence_keys,
                 redaction_count=redactions,
                 max_output_tokens=max_tokens,
+                cost_micros=cost,
             )
         )
         retry_budget -= 1
@@ -321,6 +326,8 @@ def infer(
         return err("POLICY_DENIED")
     suggestions: list[Suggestion] = []
     used = 0
+    spent_micros = 0
+    started = time.monotonic()
     first_completed = False
     for attempt in preview.attempts:
         if used >= maximum:
@@ -329,6 +336,10 @@ def infer(
             continue
         if attempt.ordinal == 2 and not first_completed:
             continue
+        if time.monotonic() - started > _INVOCATION_DEADLINE_SECONDS:
+            return err("UNAVAILABLE")
+        if spent_micros + attempt.cost_micros > budget.max_cost_micros:
+            return err("POLICY_DENIED")
         authorized.discard(attempt.digest)
         request = LLMRequest(
             text=attempt.body.decode("utf-8"),
@@ -342,6 +353,7 @@ def infer(
         if isinstance(parsed, Err):
             return parsed
         suggestions.extend(parsed.value)
+        spent_micros += attempt.cost_micros
         used += 1
         first_completed = True
     if used == 0:

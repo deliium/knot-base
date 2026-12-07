@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 
+import pytest
 from tests.compiler_support import EmptySearch, snapshot_for
 
 from knot_base.application.compiler_inference import build_inference_preview, infer
@@ -162,6 +164,44 @@ def test_malicious_or_unknown_suggestion_is_rejected() -> None:
     )
     assert isinstance(result, Err)
     assert result.error.code == "INVALID_ARGUMENT"
+
+
+def test_cost_reservation_refuses_an_over_budget_attempt() -> None:
+    snapshot = snapshot_for()
+    topics = _topics(snapshot)
+    profile = _profile(
+        name="deepseek",
+        base_origin="https://api.example.invalid",
+        max_cost_micros=1,
+        cost_micros_per_request=10,
+        cost_micros_per_output_token=0,
+    )
+    preview = build_inference_preview(snapshot, topics, profile)
+    provider = FakeLLM([])
+    result = infer(
+        preview,
+        (preview.attempts[0].digest,),
+        preview.budget,
+        provider,
+        allowed_topics=frozenset(topic.group.key for topic in topics),
+        allowed_evidence=frozenset(),
+    )
+    assert isinstance(result, Err)
+    assert result.error.code == "POLICY_DENIED"
+    assert provider.calls == 0
+
+
+def _blocking_transport(request: object) -> tuple[int, dict[str, str], bytes]:
+    del request
+    time.sleep(5)
+    return 200, {}, b""
+
+
+def test_supervised_transport_is_killed_at_its_deadline() -> None:
+    from knot_base.adapters.llm_http import TransportRequest, run_supervised
+
+    with pytest.raises(OSError):
+        run_supervised(_blocking_transport, TransportRequest("http://127.0.0.1/x", b"{}", ()), 0.05)
 
 
 def test_http_adapter_sends_exact_body_and_rejects_redirects() -> None:

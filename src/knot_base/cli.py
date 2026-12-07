@@ -1871,6 +1871,16 @@ def _run_compile_show(args: argparse.Namespace) -> int:
     if isinstance(draft, Err):
         return _finish_error(command, args, draft.error, str(request_id), sink)
     loaded = draft.value
+    applicability = "unknown"
+    probe = compose_git_probe().probe(root)
+    checkout_now = identify_vault(root)
+    if isinstance(probe, Ok) and probe.value.available and isinstance(checkout_now, Ok):
+        if probe.value.head == loaded.envelope.change.git_head:
+            applicability = (
+                "current" if checkout_now.value.fingerprint == loaded.envelope.checkout_binding.fingerprint else "stale"
+            )
+        else:
+            applicability = "stale"
     if args.note is not None:
         try:
             note_id = NoteId.parse(args.note.lower())
@@ -1925,7 +1935,7 @@ def _run_compile_show(args: argparse.Namespace) -> int:
             "version": loaded.envelope.version.revision_number,
             "digest": loaded.envelope.version.digest.value,
             "synthetic": loaded.envelope.synthetic,
-            "applicability": "unknown",
+            "applicability": applicability,
             "checkout_fingerprint": loaded.envelope.checkout_binding.fingerprint.value,
             "retrieval_generation": loaded.envelope.retrieval_generation,
             "coverage_status": loaded.report.status,

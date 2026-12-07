@@ -17,6 +17,7 @@ from knot_base.domain.compilation import (
     CompilationCheckpoint,
     CompilationSnapshot,
     SnapshotKey,
+    TopicDecision,
     digest_payload,
     proposal_id_for,
 )
@@ -89,6 +90,90 @@ def stage_key(
         "extra": extra,
     }
     return digest_payload(b"knot-base:compiler-stage-key:v1\x00", payload)
+
+
+def decisions_to_payload(decisions: tuple[TopicDecision, ...]) -> list[dict[str, object]]:
+    """Serialize pure decisions for a rebuildable, evidence-bound checkpoint."""
+
+    return [
+        {
+            "action": decision.action,
+            "topic_key": decision.topic_key,
+            "subject_key": decision.subject_key,
+            "reason": decision.reason,
+            "source_ordinals": list(decision.source_ordinals),
+            "evidence_ids": list(decision.evidence_ids),
+            "target_note_id": str(decision.target_note_id) if decision.target_note_id is not None else None,
+            "target_slot": decision.target_slot,
+            "origin": decision.origin,
+            "explicit": decision.explicit,
+            "status": decision.status,
+            "comparator": decision.comparator,
+            "temporal": decision.temporal,
+        }
+        for decision in decisions
+    ]
+
+
+def decisions_from_payload(value: object) -> Result[tuple[TopicDecision, ...]]:
+    if not isinstance(value, list):
+        return err("IO_FAILURE")
+    decisions: list[TopicDecision] = []
+    for item in value:
+        if not isinstance(item, dict):
+            return err("IO_FAILURE")
+        try:
+            action = item["action"]
+            topic_key = item["topic_key"]
+            subject_key = item["subject_key"]
+            reason = item["reason"]
+            ordinals = item["source_ordinals"]
+            evidence = item["evidence_ids"]
+            target = item["target_note_id"]
+            slot = item["target_slot"]
+            origin = item["origin"]
+            explicit = item["explicit"]
+            status = item["status"]
+            comparator = item["comparator"]
+            temporal = item["temporal"]
+            if (
+                not isinstance(action, str)
+                or not isinstance(topic_key, str)
+                or not isinstance(subject_key, str)
+                or not isinstance(reason, str)
+                or not isinstance(ordinals, list)
+                or not all(type(ordinal) is int for ordinal in ordinals)
+                or not isinstance(evidence, list)
+                or not all(isinstance(key, str) for key in evidence)
+                or (target is not None and not isinstance(target, str))
+                or (slot is not None and not isinstance(slot, str))
+                or not isinstance(origin, str)
+                or type(explicit) is not bool
+                or not isinstance(status, str)
+                or (comparator is not None and not isinstance(comparator, str))
+                or (temporal is not None and not isinstance(temporal, str))
+            ):
+                return err("IO_FAILURE")
+            decisions.append(
+                TopicDecision(
+                    action=action,  # type: ignore[arg-type]
+                    topic_key=topic_key,
+                    subject_key=subject_key,
+                    reason=reason,
+                    source_ordinals=tuple(ordinals),
+                    evidence_ids=tuple(evidence),
+                    target_note_id=NoteId.parse(target) if target is not None else None,
+                    target_slot=slot,
+                    origin=origin,  # type: ignore[arg-type]
+                    explicit=explicit,
+                    status=status,  # type: ignore[arg-type]
+                    comparator=comparator,
+                    temporal=temporal,
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            return err("IO_FAILURE")
+    return ok(tuple(decisions))
 
 
 def _checkpoint_key(key: ContentHash) -> CacheKey:
@@ -338,5 +423,7 @@ __all__ = [
     "CompilerCache",
     "CompilerCacheUsage",
     "checkpoint_payload_digest",
+    "decisions_from_payload",
+    "decisions_to_payload",
     "stage_key",
 ]

@@ -8,6 +8,7 @@ under XDG. Loading re-verifies every digest, blob size, report binding and versi
 from __future__ import annotations
 
 from knot_base.application.compiler_cache import CompilerCache
+from knot_base.application.compiler_lineage import evidence_mappings_for
 from knot_base.domain.changes import (
     Archive,
     ChangeSet,
@@ -180,7 +181,7 @@ def stage_compilation(
         git_head=snapshot.git_head,
         policy_digest=snapshot.policy_digest,
         operations=operations,
-        evidence_mappings=(),
+        evidence_mappings=evidence_mappings_for(snapshot, coverage),
         issues=(
             *coverage.issues,
             Issue("COMPILER_REVIEW_MANIFEST", "info", report_hash.value),

@@ -211,6 +211,41 @@ def _archive_self_link(snapshot: CompilationSnapshot) -> bool:
     return False
 
 
+def _inbound_sites(snapshot: CompilationSnapshot, view: RetrievalSnapshot | None) -> tuple[str, ...]:
+    """Return notes whose prose links to the archived path, ignoring fenced code.
+
+    v1-05 does not rewrite unrelated inbound notes; it records each affected site as a
+    pending migration so review cannot silently assume the old address still resolves.
+    """
+
+    path = snapshot.path
+    if path is None or view is None:
+        return ()
+    old_path = path.value
+    stem = path.parts[-1].rsplit(".", 1)[0]
+    names = {old_path, stem, f"{stem}.md"}
+    sites: list[str] = []
+    for note_id, raw in view.note_bytes:
+        if note_id == snapshot.note_id:
+            continue
+        in_fence = False
+        for line in raw.decode("utf-8", errors="replace").splitlines():
+            stripped = line.lstrip()
+            if stripped.startswith(("```", "~~~")):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            for target in re.findall(r"\[\[([^\]\n]+)\]\]", line):
+                link = target.split("|", 1)[0].split("#", 1)[0].strip()
+                if link in names or link.rsplit("/", 1)[-1] in names:
+                    sites.append(str(note_id))
+                    break
+        if len(sites) >= 256:
+            break
+    return tuple(sorted(set(sites)))
+
+
 def _target_meta(snapshot: CompilationSnapshot, note_id: NoteId) -> tuple[VaultRelativePath, str] | None:
     for candidate_id, path, title, _aliases, _hash in snapshot.known_notes:
         if candidate_id == note_id:
@@ -393,18 +428,20 @@ def render_draft(
         old_path = snapshot.path
         if old_id is None or old_path is None:
             return err("INTERNAL")
-        migrations.append(
-            LinkMigration(
-                old_note_id=old_id,
-                old_path=old_path,
-                old_anchor=None,
-                new_note_id=outputs[0].note_id,
-                new_path=overview_path,
-                new_anchor=None,
-                inbound_site="vault",
-                status="pending",
+        sites = _inbound_sites(snapshot, view) or ("vault",)
+        for site in sites:
+            migrations.append(
+                LinkMigration(
+                    old_note_id=old_id,
+                    old_path=old_path,
+                    old_anchor=None,
+                    new_note_id=outputs[0].note_id,
+                    new_path=overview_path,
+                    new_anchor=None,
+                    inbound_site=f"note:{site}" if site != "vault" else "vault",
+                    status="pending",
+                )
             )
-        )
         diagnostics.append("INBOUND_LINK_MIGRATION_PENDING")
     for decision in decisions:
         if decision.action != "LINK" or decision.target_note_id is None:

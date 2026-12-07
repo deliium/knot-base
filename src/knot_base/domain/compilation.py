@@ -358,6 +358,8 @@ class InferenceProfile:
     credential_env: str | None = None
     max_requests: int = 2
     max_cost_micros: int = 0
+    cost_micros_per_request: int = 0
+    cost_micros_per_output_token: int = 0
 
     def __post_init__(self) -> None:
         if self.name not in {"openai-local", "deepseek"}:
@@ -374,6 +376,12 @@ class InferenceProfile:
             raise ValueError("inference request limit is out of range")
         if self.max_cost_micros < 0:
             raise ValueError("inference cost ceiling must be nonnegative")
+        if self.cost_micros_per_request < 0 or self.cost_micros_per_output_token < 0:
+            raise ValueError("inference cost rates must be nonnegative")
+        if self.name == "deepseek" and (
+            self.max_cost_micros <= 0 or self.cost_micros_per_request + self.cost_micros_per_output_token <= 0
+        ):
+            raise ValueError("remote inference requires an enforceable cost reservation")
         if self.credential_env is not None and (
             not self.credential_env or not all(char.isalnum() or char == "_" for char in self.credential_env)
         ):
@@ -406,6 +414,7 @@ class InferenceAttempt:
     source_refs: tuple[str, ...]
     redaction_count: int
     max_output_tokens: int
+    cost_micros: int = 0
 
     def __post_init__(self) -> None:
         if self.ordinal not in {1, 2}:
@@ -416,6 +425,8 @@ class InferenceAttempt:
             raise ValueError("prepared inference body is too large")
         if self.redaction_count < 0:
             raise ValueError("redaction count must be nonnegative")
+        if self.cost_micros < 0:
+            raise ValueError("inference attempt cost must be nonnegative")
 
 
 @dataclass(frozen=True, slots=True)

@@ -13,6 +13,7 @@ last-moment precondition checks, canonical mutation, journaling, recovery and an
 - the coverage report hash equals `envelope.report_hash` and its `snapshot_key` equals
   `envelope.snapshot_hash`;
 - every operation blob exists with its declared size and SHA-256;
+- exact retained/relocated destinations are projected into `change.evidence_mappings`;
 - the checkout fingerprint/device/inode, base revision and Git HEAD are bound.
 
 The richer coverage, link/asset manifest, decision rationale and retention bindings are
@@ -27,7 +28,7 @@ A human must review at least:
 - every operation target, artifact kind and note UUID;
 - the complete coverage report, including `verified_bytes`, `needs_review` and
   `blocked` states and every warning/omission;
-- link migrations, especially pending inbound links after an archive;
+- link migrations, especially each enumerated pending inbound site after an archive;
 - affected assets and opaque attachments whose bytes are verified but whose meaning is
   not;
 - generated signposts, frontmatter and enrichment provenance markers.
