@@ -20,6 +20,7 @@ from knot_base.adapters.vault_scan import FileSystemVaultInventoryProvider
 from knot_base.application.knowledge_queries import inspect_evidence
 from knot_base.application.knowledge_snapshot import load_knowledge_snapshot
 from knot_base.application.structure import StructureScanRequest, scan_structure
+from knot_base.cli import _graph_digest
 from knot_base.domain.identity import VaultFingerprint, VaultRelativePath
 from knot_base.domain.knowledge import Claim, Decision
 from knot_base.domain.knowledge_codec import (
@@ -189,7 +190,7 @@ def test_export_reimport_and_companion_only_copy_parity(tmp_path: Path) -> None:
     assert code == 0, stderr + stdout
     payload = json.loads(stdout)
     assert payload["result"]["state"] == "validated"
-    assert payload["result"]["graph_digest"]
+    assert payload["result"]["graph_digest"] == _graph_digest(load(origin))
     assert hashes(companion) == before
     assert envelope["note_paths"]
 
