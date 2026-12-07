@@ -92,3 +92,10 @@ Before adopting any parser, embedding, LLM, retrieval, graph or HTTP tool, recor
 PageIndex, QMD, OpenKB, Cognee, Graphify, LightRAG, Graphiti, HippoRAG, Docling,
 MarkItDown and any HTTP client remain **unadopted candidates** until a later plan
 qualifies them. No proprietary SDK or model binary is admitted.
+
+## v1-02 source parser gate
+
+No source-parser dependency is admitted by v1-02 unless
+`docs/source-adapter-qualification.md` records `Decision: ADOPT` and the exact artifact
+gate passes. The default is `Decision: DEFER`: PDF/DOCX import returns `UNAVAILABLE`.
+Markdown, HTML and plain text use the in-repository stdlib parser and converters.

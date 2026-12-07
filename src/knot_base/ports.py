@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
+from pathlib import Path
 from typing import Protocol
 
 from knot_base.domain.changes import (
@@ -14,6 +16,7 @@ from knot_base.domain.changes import (
     ReviewRequest,
 )
 from knot_base.domain.context import ContextBundle, ContextRequest
+from knot_base.domain.git import GitState
 from knot_base.domain.identity import (
     CacheKey,
     JobId,
@@ -22,6 +25,7 @@ from knot_base.domain.identity import (
     VaultRelativePath,
 )
 from knot_base.domain.indexes import IndexFingerprint
+from knot_base.domain.markdown import MarkdownDocument
 from knot_base.domain.records import (
     AuditEvent,
     BlobRef,
@@ -48,7 +52,9 @@ from knot_base.domain.records import (
 )
 from knot_base.domain.results import Result
 from knot_base.domain.retrieval import RetrievalCandidate, RetrievalRequest, RetrievalResult
+from knot_base.domain.sources import ImportedSource
 from knot_base.domain.structure import DocumentTree
+from knot_base.domain.vault import InventoryRules, VaultInventory
 
 
 class VaultRepository(Protocol):
@@ -56,13 +62,33 @@ class VaultRepository(Protocol):
     def read(self, path: VaultRelativePath, at: Revision) -> Result[NoteSnapshot]: ...
 
 
+class VaultInventoryProvider(Protocol):
+    def scan(self, root: Path, rules: InventoryRules) -> Result[VaultInventory]: ...
+
+
+class GuardedNoteReader(Protocol):
+    def read(self, path: VaultRelativePath, limit: int) -> Result[bytes]: ...
+
+
+class GitProbe(Protocol):
+    def probe(self, root: Path) -> Result[GitState]: ...
+
+
 class DocumentParser(Protocol):
     def parse(self, source: SourceRef, content: bytes) -> Result[ParsedDocument]: ...
+
+
+class StructuredDocumentParser(Protocol):
+    def parse_document(self, path: VaultRelativePath, raw: bytes) -> Result[MarkdownDocument]: ...
 
 
 class SourceStore(Protocol):
     def read(self, ref: SourceRef, limit: int) -> Result[bytes]: ...
     def stage_local(self, content: bytes, media_type: str) -> Result[SourceRef]: ...
+
+
+class SourceImporter(Protocol):
+    def import_source(self, ref: SourceRef, raw: bytes) -> Result[ImportedSource]: ...
 
 
 class KnowledgeRepository(Protocol):
@@ -91,6 +117,17 @@ class StructuralIndex(Protocol):
     def load(self, note_id: NoteId, at: Revision) -> Result[DocumentTree]: ...
     def store(self, tree: DocumentTree, fingerprint: IndexFingerprint) -> Result[None]: ...
     def fingerprint(self, note_id: NoteId, at: Revision) -> Result[IndexFingerprint]: ...
+
+
+class DerivedArtifactStore(Protocol):
+    def read_json(self, key: CacheKey, limit: int) -> Result[dict[str, object] | None]: ...
+    def write_json(self, key: CacheKey, payload: dict[str, object], *, max_bytes: int) -> Result[None]: ...
+    def read_bytes(self, key: CacheKey, limit: int) -> Result[bytes | None]: ...
+    def write_bytes(self, key: CacheKey, content: bytes) -> Result[None]: ...
+    def list_keys(self, prefix: CacheKey) -> Result[tuple[CacheKey, ...]]: ...
+    def delete_key(self, key: CacheKey) -> Result[None]: ...
+    def prune(self, prefix: CacheKey, keep_keys: tuple[CacheKey, ...]) -> Result[tuple[CacheKey, ...]]: ...
+    def lock(self, key: CacheKey) -> AbstractContextManager[None]: ...
 
 
 class LexicalIndex(Protocol):
@@ -175,11 +212,14 @@ __all__ = [
     "CacheStore",
     "ChangeApplier",
     "ContextBuilder",
+    "DerivedArtifactStore",
     "DocumentParser",
     "EmbeddingProvider",
+    "GitProbe",
     "GraphExtractionProvider",
     "GraphIndex",
     "GraphRepository",
+    "GuardedNoteReader",
     "JobRunner",
     "KnowledgeCompiler",
     "KnowledgeRepository",
@@ -192,7 +232,10 @@ __all__ = [
     "RetrievalStrategy",
     "ReviewGateway",
     "SemanticIndex",
+    "SourceImporter",
     "SourceStore",
     "StructuralIndex",
+    "StructuredDocumentParser",
+    "VaultInventoryProvider",
     "VaultRepository",
 ]

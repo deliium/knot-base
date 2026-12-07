@@ -27,7 +27,7 @@ plans without changing these boundaries.
 
   runtime/*  (Linux XDG, safe reads, diagnostics)  implement edges/ports
   bootstrap.py  is the only composition root
-  adapters (future)  implement ports and import inward only
+  adapters/*  implement ports and import inward only
 ```
 
 Dependency direction is enforced by `tests/architecture/test_write_boundary.py`:
@@ -37,6 +37,11 @@ Dependency direction is enforced by `tests/architecture/test_write_boundary.py`:
 - `application` imports `domain` and `ports`.
 - `runtime` may import `domain`; it must not import adapters or application.
 - `cli` and `bootstrap` are edges; only `bootstrap` binds concrete adapters.
+- `adapters` import `domain`, `ports` and `runtime` only; they never import
+  `application`, `cli` or tests.
+- Exactly one adapter, `knot_base.adapters.derived_store`, may perform raw filesystem
+  writes, and only under XDG cache/data. It cannot receive a vault root, a `ChangeSet`,
+  an `ApplyPermit` or an approval capability.
 - Providers and repositories never receive a vault root handle or an unrestricted
   filesystem writer.
 
@@ -57,8 +62,23 @@ Dependency direction is enforced by `tests/architecture/test_write_boundary.py`:
 
 The canonical vault always wins when runtime state lags or is lost.
 
-## End-to-end contract
+## v1-02 vault ingestion
 
+- `domain/vault.py`, `diagnostics.py`, `limits.py`, `markdown.py`, `frontmatter.py`,
+  `markdown_scanner.py`, `inline.py`, `tree_builder.py`, `segmentation.py`, `manifest.py`,
+  `incremental.py`, `links.py`, `identity_report.py`, `sources.py`, `checkpoint.py`,
+  `git.py` are pure derived-data contracts.
+- `adapters/vault_scan.py`, `markdown_parser.py`, `derived_store.py`,
+  `structural_store.py`, `source_store.py`, `importers.py`, `note_reader.py`,
+  `git_probe.py` implement ports and import inward.
+- `application/inventory.py`, `structure.py`, `links_report.py`, `identity_plan.py`,
+  `source_import.py`, `maintenance.py` orchestrate read-only scans.
+- `kb vault inspect|parse|structure|ids` and `kb source import` project these contracts.
+  No command writes the vault. Structural artifacts and drafts are XDG-only.
+- v1-03 owns the cross-note graph and broader source pipeline; v1-04 retrieval; v1-05
+  reviewed application.
+
+## End-to-end contract
 1. **Select and stage.** A user explicitly selects a local source. Bytes are hashed
    and staged under XDG data. Nothing is fetched unless the user has opted in.
 2. **Parse inertly.** A bounded parser receives `SourceRef` and bytes, verifies the

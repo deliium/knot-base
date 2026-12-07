@@ -1,0 +1,8 @@
+---
+id: 55555555-5555-4555-8555-555555555555
+title: "South shared"
+---
+
+# South
+
+Shared note in the south directory.

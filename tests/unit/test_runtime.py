@@ -168,6 +168,46 @@ def test_relative_override_is_rejected(tmp_path: Path) -> None:
     assert result.error.code == "INVALID_ARGUMENT"
 
 
+def test_vault_excludes_and_obsidian_opt_in(tmp_path: Path) -> None:
+    make_config(
+        tmp_path,
+        'schema_version = 1\n[vault]\nexclude = ["private", "build/out"]\ninclude_obsidian = true\n',
+    )
+    result = load_settings(paths_for(tmp_path), None)
+    assert isinstance(result, Ok)
+    assert [entry.value for entry in result.value.exclude] == ["build/out", "private"]
+    assert result.value.include_obsidian is True
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'schema_version = 1\n[vault]\nexclude = [".git"]\n',
+        'schema_version = 1\n[vault]\nexclude = [".obsidian"]\n',
+        'schema_version = 1\n[vault]\nexclude = ["/absolute"]\n',
+        'schema_version = 1\n[vault]\nexclude = ["../up"]\n',
+        'schema_version = 1\n[vault]\nexclude = "private"\n',
+        'schema_version = 1\n[vault]\ninclude_obsidian = "yes"\n',
+    ],
+)
+def test_invalid_vault_exclusions_are_rejected(tmp_path: Path, body: str) -> None:
+    make_config(tmp_path, body)
+    result = load_settings(paths_for(tmp_path), None)
+    assert isinstance(result, Err)
+    assert result.error.code == "INVALID_CONFIG"
+
+
+def test_exclude_count_is_public(tmp_path: Path) -> None:
+    from knot_base.runtime.settings import settings_to_public
+
+    make_config(tmp_path, 'schema_version = 1\n[vault]\nexclude = ["private"]\n')
+    result = load_settings(paths_for(tmp_path), None)
+    assert isinstance(result, Ok)
+    public = settings_to_public(result.value)
+    assert public["exclude_count"] == 1
+    assert public["include_obsidian"] is False
+
+
 @pytest.mark.parametrize(
     "body",
     [

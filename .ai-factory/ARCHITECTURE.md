@@ -53,6 +53,16 @@ input, proposals, queues, logs, locks, models. Canonical vault wins if local sta
   swaps, size limits and procfs failure.
 - `docs/threat-model.md` maps T1–T14 threats to tests/owners.
 
+## v1-02 vault ingestion
+
+Adapters live in `src/knot_base/adapters` and import inward only. Exactly one adapter,
+`derived_store`, writes, atomically and only under XDG cache/data; it cannot receive a
+vault root, ChangeSet or approval capability. `kb vault inspect|parse|structure|ids` and
+`kb source import` are read-only with respect to the vault. v1-02 owns inventory, the
+loss-aware Markdown IR, `DocumentTree` construction, structural manifests, path-based
+link/asset reports and inert UUID drafts. v1-03 owns the graph/provenance pipeline;
+v1-05 owns reviewed application.
+
 ## Retrieval foundation
 
 Canonical note UUIDs (`NoteId`) and derived `StructuralNodeId` values are separate

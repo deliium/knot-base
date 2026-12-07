@@ -144,3 +144,22 @@ source bytes, secrets, absolute user paths, diffs or tracebacks at the user boun
 See `docs/dependencies.md` for the candidate comparison template. PageIndex, QMD,
 OpenKB, Cognee, Graphify, LightRAG, Graphiti, HippoRAG, Docling, MarkItDown and HTTP
 clients remain unadopted candidates.
+
+## v1-02 commands and cache layout
+
+Read-only commands:
+
+```text
+kb vault inspect --vault ABS [--json] [--links] [--include-obsidian]
+kb vault parse --vault ABS --path REL [--json] [--require-tree]
+kb vault structure --vault ABS [--json] [--rebuild] [--prune]
+kb vault ids --vault ABS [--json] [--write-drafts]
+kb source import --file ABS [--media-type auto|markdown|html|text|pdf|docx] [--dry-run] [--json]
+```
+
+Derived state lives under `XDG_CACHE_HOME/knot-base/structural/...`; staged sources,
+identity drafts and source manifests live under `XDG_DATA_HOME/knot-base/...`. Golden
+manifests live in `tests/fixtures/expected/` and are rewritten only with
+`UPDATE_GOLDEN=1`. Use a dedicated pytest `--basetemp` under `/tmp/opencode` to avoid the
+shared-`/tmp` teardown warning. The offline demo is `bash ci/check-v1-02.sh`; it is
+smoke-only and never invokes pytest/Ruff/mypy.

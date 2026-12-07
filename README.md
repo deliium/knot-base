@@ -15,7 +15,17 @@ durable knowledge write.
 kb --help
 kb version
 kb doctor [--vault ABSOLUTE_PATH] [--json] [--verbose]
+kb vault inspect --vault ABSOLUTE_PATH [--json] [--links] [--include-obsidian]
+kb vault parse --vault ABSOLUTE_PATH --path RELATIVE_PATH [--json] [--require-tree]
+kb vault structure --vault ABSOLUTE_PATH [--json] [--rebuild] [--prune]
+kb vault ids --vault ABSOLUTE_PATH [--json] [--write-drafts]
+kb source import --file ABSOLUTE_PATH [--media-type auto|markdown|html|text|pdf|docx] [--dry-run] [--json]
 ```
+
+All `vault` and `source` commands are read-only with respect to the vault. Structural
+artifacts and staged sources live under XDG cache/data. UUID drafts are **proposals**, not
+applied changes; v1-05 performs reviewed application. PDF/DOCX import is unavailable
+until `docs/source-adapter-qualification.md` records an adopted, tested adapter.
 
 - `kb doctor` is read-only. It inspects Python/Linux prerequisites, XDG paths, local
   configuration, vault selection and optional capabilities. It never scans notes,

@@ -32,6 +32,11 @@ SAFE_OPERATIONS = frozenset(
         "parse",
         "search",
         "index",
+        "vault_inspect",
+        "vault_parse",
+        "vault_structure",
+        "vault_ids",
+        "source_import",
         "none",
     }
 )

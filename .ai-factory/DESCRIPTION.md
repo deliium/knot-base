@@ -22,6 +22,9 @@ over the same application services. There is no separate visual editor or web ap
   SPDX license ledger; `tools/check_dependencies.py`; offline wheelhouse.
 - **Storage:** canonical Obsidian Markdown/YAML vault in Git; XDG local rebuildable
   runtime. SQLite/FTS5 remains blocked by the public-domain/OSI policy conflict.
+- **v1-02:** read-only inventory, lossless Obsidian IR, `DocumentTree` manifests, link and
+  asset reports, inert UUID drafts, content-addressed source staging and
+  Markdown/HTML/text import. PDF/DOCX is `UNAVAILABLE` pending the qualification gate.
 
 ## Repository structure
 
@@ -44,7 +47,7 @@ ci/                 offline Linux runner and systemd templates
 ## Commands
 
 Current: `kb --help`, `kb version`, `kb doctor [--vault ABSOLUTE_PATH] [--json]
-[--verbose]`.
+[--verbose]`, `kb vault inspect|parse|structure|ids`, `kb source import`.
 
 The foundation also ships HHKR contracts (canonical note versus derived structural
 node, `DocumentTree`, derived index fingerprints, grounded retrieval results, context

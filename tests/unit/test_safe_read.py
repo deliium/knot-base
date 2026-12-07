@@ -12,7 +12,7 @@ from hypothesis import strategies as st
 
 from knot_base.domain.identity import VaultRelativePath
 from knot_base.domain.results import Err, Ok
-from knot_base.runtime.safe_read import open_root, read_regular
+from knot_base.runtime.safe_read import hash_regular, open_root, read_regular, read_selected_file
 
 
 def read(root: Path, relative: str, limit: int = 4096, **kwargs: object) -> Ok[bytes] | Err:
@@ -169,3 +169,60 @@ def test_outer_sentinel_is_unchanged(tmp_path: Path) -> None:
     before = hashlib.sha256(outside.read_bytes()).hexdigest()
     read(root, "note.md")
     assert hashlib.sha256(outside.read_bytes()).hexdigest() == before
+
+
+def test_hash_regular_matches_sha256(tmp_path: Path) -> None:
+    payload = b"# hash me\n" * 1000
+    (tmp_path / "note.md").write_bytes(payload)
+    with open_root(tmp_path) as descriptor:
+        result = hash_regular(descriptor, VaultRelativePath("note.md"), limit=len(payload))
+    assert isinstance(result, Ok)
+    assert result.value.value == hashlib.sha256(payload).hexdigest()
+
+
+def test_hash_regular_respects_limit(tmp_path: Path) -> None:
+    (tmp_path / "note.md").write_bytes(b"12345")
+    with open_root(tmp_path) as descriptor:
+        result = hash_regular(descriptor, VaultRelativePath("note.md"), limit=4)
+    assert isinstance(result, Err)
+    assert result.error.code == "INVALID_ARGUMENT"
+
+
+def test_hash_regular_rejects_symlink_and_hardlink(tmp_path: Path) -> None:
+    (tmp_path / "target.md").write_text("x", encoding="utf-8")
+    (tmp_path / "link.md").symlink_to(tmp_path / "target.md")
+    os.link(tmp_path / "target.md", tmp_path / "second.md")
+    with open_root(tmp_path) as descriptor:
+        symlink = hash_regular(descriptor, VaultRelativePath("link.md"), limit=100)
+        hardlink = hash_regular(descriptor, VaultRelativePath("target.md"), limit=100)
+    assert isinstance(symlink, Err) and symlink.error.code == "UNSAFE_PATH"
+    assert isinstance(hardlink, Err) and hardlink.error.code == "UNSAFE_PATH"
+
+
+def test_hash_regular_detects_change_after_pin(tmp_path: Path) -> None:
+    target = tmp_path / "note.md"
+    target.write_bytes(b"original")
+
+    def mutate() -> None:
+        target.write_bytes(b"changed bytes")
+
+    with open_root(tmp_path) as descriptor:
+        result = hash_regular(descriptor, VaultRelativePath("note.md"), limit=100, _after_pin=mutate)
+    assert isinstance(result, Err)
+    assert result.error.code == "UNSAFE_PATH"
+
+
+def test_read_selected_file_round_trips_and_rejects_unsafe(tmp_path: Path) -> None:
+    target = tmp_path / "source.md"
+    target.write_bytes(b"hello")
+    result = read_selected_file(target, limit=10)
+    assert isinstance(result, Ok)
+    assert result.value == b"hello"
+
+    relative = read_selected_file(Path("source.md"), limit=10)
+    assert isinstance(relative, Err) and relative.error.code == "INVALID_ARGUMENT"
+
+    link = tmp_path / "link.md"
+    link.symlink_to(target)
+    unsafe = read_selected_file(link, limit=10)
+    assert isinstance(unsafe, Err) and unsafe.error.code == "UNSAFE_PATH"

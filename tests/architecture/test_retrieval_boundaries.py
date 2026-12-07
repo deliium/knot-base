@@ -15,11 +15,25 @@ from knot_base.ports import (
     RetrievalStrategy,
     SemanticIndex,
     StructuralIndex,
+    StructuredDocumentParser,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
 DOMAIN = ROOT / "src" / "knot_base" / "domain"
-NEW_DOMAIN_MODULES = ("structure.py", "indexes.py", "retrieval.py", "context.py")
+NEW_DOMAIN_MODULES = (
+    "structure.py",
+    "indexes.py",
+    "retrieval.py",
+    "context.py",
+    "limits.py",
+    "diagnostics.py",
+    "vault.py",
+    "markdown.py",
+    "frontmatter.py",
+    "frontmatter_edit.py",
+    "markdown_scanner.py",
+    "inline.py",
+)
 WRITER_CAPABILITIES = {"ChangeApplier", "ApprovalGateway", "ApplyPermit"}
 
 
@@ -53,6 +67,7 @@ def test_new_domain_modules_do_not_import_edges_runtime_or_logging() -> None:
 def test_retrieval_interfaces_cannot_reach_the_canonical_writer() -> None:
     for protocol in (
         DocumentParser,
+        StructuredDocumentParser,
         RetrievalProvider,
         RetrievalStrategy,
         ContextBuilder,
@@ -71,6 +86,11 @@ def test_parser_and_retrieval_remain_separate_interfaces() -> None:
     strategy_methods = {name for name, _ in inspect.getmembers(RetrievalStrategy, predicate=inspect.isfunction)}
     assert "parse" in parser_methods
     assert "search" not in parser_methods and "retrieve" not in parser_methods
+    structured_methods = {
+        name for name, _ in inspect.getmembers(StructuredDocumentParser, predicate=inspect.isfunction)
+    }
+    assert "parse_document" in structured_methods
+    assert "search" not in structured_methods and "retrieve" not in structured_methods
     assert "search" in retrieval_methods and "parse" not in retrieval_methods
     assert "retrieve" in strategy_methods and "parse" not in strategy_methods
     assert RetrievalProvider not in DocumentParser.__mro__
@@ -79,7 +99,16 @@ def test_parser_and_retrieval_remain_separate_interfaces() -> None:
 
 def test_optional_hhkr_components_are_absent_by_default() -> None:
     defaults = {field.name: field.default for field in dataclasses.fields(ReadAnalysisBundle)}
-    for name in ("embeddings", "llm", "structural", "lexical", "semantic", "retrieval_strategy", "context_builder"):
+    for name in (
+        "embeddings",
+        "llm",
+        "structural",
+        "lexical",
+        "semantic",
+        "retrieval_strategy",
+        "context_builder",
+        "inventory",
+    ):
         assert defaults[name] is None
 
 

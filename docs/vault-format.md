@@ -27,10 +27,23 @@ The following live under XDG directories and are rebuildable or ephemeral. They 
 never committed to Git:
 
 - SQLite/graph/vector indices and search caches.
-- Staged, unapproved source bytes and proposal drafts.
+- Structural manifests and parse metadata (`XDG_CACHE_HOME/knot-base/structural/...`).
+- Staged, unapproved source bytes and proposal drafts (`XDG_DATA_HOME/knot-base/...`).
 - Locks, queues, running jobs and recovery runtime state.
 - Logs, audit streams, model caches and downloaded model files.
 - Absolute device paths, secrets, tokens and credentials.
+
+Inventory rules: `.git`, `.obsidian`, `.trash`, virtualenvs, caches, build output and
+IDE directories are excluded by default. `vault.exclude` adds relative directories;
+`vault.include_obsidian` includes `.obsidian` metadata. Symlinks, special files,
+multiply-linked files, cross-device files and non-UTF-8 names are reported and never
+followed. `.knowledge/` is inventoried as canonical metadata, never parsed as a note.
+
+Frontmatter identity uses only lowercase `id`. The subset parser never resolves YAML
+anchors, aliases or tags; unparseable frontmatter is preserved byte-for-byte and reported.
+Missing, invalid and duplicate IDs produce findings and inert UUIDv4 drafts under XDG
+data (`drafts/identities/...`, `no_apply: true`). They are not applied in v1-02.
+Source staging is content-addressed under XDG data; original bytes are never rewritten.
 
 The canonical vault wins whenever local runtime state lags or is lost. Deleting XDG
 state may cost time to rebuild, but it never rewrites canonical content.

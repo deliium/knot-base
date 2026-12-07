@@ -7,9 +7,17 @@ review and apply capabilities from bleeding into each other.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
+from knot_base.adapters.derived_store import DerivedStore
+from knot_base.adapters.git_probe import RuntimeGitProbe
+from knot_base.adapters.importers import ImporterRegistry, default_registry
+from knot_base.adapters.markdown_parser import ObsidianMarkdownParser
+from knot_base.adapters.note_reader import VaultNoteReader
+from knot_base.adapters.source_store import LocalSourceStore
+from knot_base.adapters.vault_scan import FileSystemVaultInventoryProvider
 from knot_base.domain.records import EmbeddingModelInfo, EmbeddingRequest, LLMReply, LLMRequest, Vector
-from knot_base.domain.results import Result, err
+from knot_base.domain.results import Ok, Result, err, ok
 from knot_base.ports import (
     AuditStore,
     CacheStore,
@@ -29,8 +37,10 @@ from knot_base.ports import (
     SemanticIndex,
     SourceStore,
     StructuralIndex,
+    VaultInventoryProvider,
     VaultRepository,
 )
+from knot_base.runtime.paths import XdgPaths, check_isolated, validate_app_dirs
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +60,7 @@ class ReadAnalysisBundle:
     semantic: SemanticIndex | None = None
     retrieval_strategy: RetrievalStrategy | None = None
     context_builder: ContextBuilder | None = None
+    inventory: VaultInventoryProvider | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +93,7 @@ def compose_read_analysis(
     semantic: SemanticIndex | None = None,
     retrieval_strategy: RetrievalStrategy | None = None,
     context_builder: ContextBuilder | None = None,
+    inventory: VaultInventoryProvider | None = None,
 ) -> ReadAnalysisBundle:
     return ReadAnalysisBundle(
         vault=vault,
@@ -99,7 +111,69 @@ def compose_read_analysis(
         semantic=semantic,
         retrieval_strategy=retrieval_strategy,
         context_builder=context_builder,
+        inventory=inventory,
     )
+
+
+def compose_inventory_provider() -> VaultInventoryProvider:
+    """Bind the read-only inventory adapter. No writer capability is created."""
+
+    return FileSystemVaultInventoryProvider()
+
+
+def compose_derived_store(paths: XdgPaths, vault: Path, *, area: str = "cache") -> Result[DerivedStore]:
+    """Bind the single derived writer after proving XDG/vault separation."""
+
+    isolated = check_isolated(paths, vault)
+    if not isinstance(isolated, Ok):
+        return isolated
+    validated = validate_app_dirs(paths)
+    if not isinstance(validated, Ok):
+        return validated
+    if area == "cache":
+        root = paths.cache
+    elif area == "data":
+        root = paths.data
+    else:
+        return err("INVALID_ARGUMENT")
+    try:
+        return ok(DerivedStore(root))
+    except ValueError:
+        return err("UNSAFE_PATH")
+    except OSError:
+        return err("IO_FAILURE")
+
+
+def compose_note_reader(root: Path) -> VaultNoteReader:
+    return VaultNoteReader(root)
+
+
+def compose_data_store(paths: XdgPaths) -> Result[DerivedStore]:
+    validated = validate_app_dirs(paths)
+    if not isinstance(validated, Ok):
+        return validated
+    try:
+        return ok(DerivedStore(paths.data))
+    except ValueError:
+        return err("UNSAFE_PATH")
+    except OSError:
+        return err("IO_FAILURE")
+
+
+def compose_parser() -> ObsidianMarkdownParser:
+    return ObsidianMarkdownParser()
+
+
+def compose_source_store(store: DerivedStore) -> LocalSourceStore:
+    return LocalSourceStore(store)
+
+
+def compose_importers(parser: ObsidianMarkdownParser) -> ImporterRegistry:
+    return default_registry(parser)
+
+
+def compose_git_probe() -> RuntimeGitProbe:
+    return RuntimeGitProbe()
 
 
 def compose_review(*, proposals: ProposalStore, gateway: ReviewGateway) -> ReviewBundle:

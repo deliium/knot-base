@@ -23,6 +23,7 @@ ALLOWED_WRITER_HOLDERS = {
     "knot_base.bootstrap",
     "knot_base.application.workflow",
 }
+ALLOWED_DERIVED_WRITERS = {"knot_base.adapters.derived_store"}
 WRITE_METHODS = {
     "write_text",
     "write_bytes",
@@ -39,6 +40,7 @@ WRITE_METHODS = {
 }
 WRITE_FLAGS = {"O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND"}
 DYNAMIC_CALLS = {"eval", "exec", "compile", "__import__"}
+FORBIDDEN_WRITER_IMPORTS = {"ChangeApplier", "PermitVerifier", "ApplyPermit", "ApprovalGateway"}
 
 
 def module_name(path: Path) -> str:
@@ -74,6 +76,13 @@ def _allowed_internal(module: str) -> tuple[str, ...]:
         return ("knot_base.domain", "knot_base.ports", "knot_base.application")
     if module.startswith("knot_base.runtime"):
         return ("knot_base.domain", "knot_base.runtime")
+    if module.startswith("knot_base.adapters"):
+        return (
+            "knot_base.domain",
+            "knot_base.ports",
+            "knot_base.runtime",
+            "knot_base.adapters",
+        )
     if module == "knot_base.diagnostics":
         return ()
     if module == "knot_base":
@@ -85,6 +94,8 @@ def _allowed_internal(module: str) -> tuple[str, ...]:
             "knot_base.runtime",
             "knot_base.application",
             "knot_base.diagnostics",
+            "knot_base.adapters",
+            "knot_base.bootstrap",
         )
     return (
         "knot_base.domain",
@@ -99,6 +110,10 @@ def check_source(source: str, module: str, *, is_package: bool = False) -> list[
     tree = ast.parse(source)
     violations: list[str] = []
     allowed = _allowed_internal(module)
+
+    def add_write(problem: str) -> None:
+        if module not in ALLOWED_DERIVED_WRITERS:
+            violations.append(problem)
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -121,7 +136,7 @@ def check_source(source: str, module: str, *, is_package: bool = False) -> list[
             if target == "importlib":
                 violations.append("dynamic import is not allowed")
             for alias in node.names:
-                if alias.name in {"ChangeApplier", "PermitVerifier"} and module not in ALLOWED_WRITER_HOLDERS:
+                if alias.name in FORBIDDEN_WRITER_IMPORTS and module not in ALLOWED_WRITER_HOLDERS:
                     violations.append(f"writer capability imported outside the apply role: {alias.name}")
         elif isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id in DYNAMIC_CALLS:
@@ -136,9 +151,11 @@ def check_source(source: str, module: str, *, is_package: bool = False) -> list[
                     if keyword.arg == "mode" and isinstance(keyword.value, ast.Constant):
                         mode = keyword.value.value
                 if isinstance(mode, str) and any(flag in mode for flag in "wax+"):
-                    violations.append("raw filesystem write is not allowed")
+                    add_write("raw filesystem write is not allowed")
             if isinstance(node.func, ast.Attribute) and node.func.attr in WRITE_METHODS:
-                violations.append(f"raw filesystem write is not allowed: {node.func.attr}")
+                receiver = node.func.value
+                if not (isinstance(receiver, ast.Attribute) and receiver.attr == "_store"):
+                    add_write(f"raw filesystem write is not allowed: {node.func.attr}")
             if isinstance(node.func, ast.Attribute) and node.func.attr == "open":
                 mode = None
                 if len(node.args) >= 1 and isinstance(node.args[0], ast.Constant):
@@ -147,7 +164,7 @@ def check_source(source: str, module: str, *, is_package: bool = False) -> list[
                     if keyword.arg == "mode" and isinstance(keyword.value, ast.Constant):
                         mode = keyword.value.value
                 if isinstance(mode, str) and any(flag in mode for flag in "wax+"):
-                    violations.append("raw filesystem write is not allowed")
+                    add_write("raw filesystem write is not allowed")
             if (
                 isinstance(node.func, ast.Attribute)
                 and node.func.attr == "_issue"
@@ -155,7 +172,7 @@ def check_source(source: str, module: str, *, is_package: bool = False) -> list[
             ):
                 violations.append("permit minting is restricted to the changes module")
         elif isinstance(node, ast.Attribute) and node.attr in WRITE_FLAGS:
-            violations.append(f"raw filesystem write flag is not allowed: {node.attr}")
+            add_write(f"raw filesystem write flag is not allowed: {node.attr}")
 
     return violations
 
