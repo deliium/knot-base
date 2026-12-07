@@ -71,6 +71,12 @@ class GraphQuery:
             software, version = self.software_version
             TemporalContext(software=software, version=version)
 
+    @property
+    def temporal_filter(self) -> Literal["unfiltered", "filtered"]:
+        if self.as_of is None and self.observed_by is None and self.software_version is None:
+            return "unfiltered"
+        return "filtered"
+
 
 @dataclass(frozen=True, slots=True)
 class GraphNeighbor:

@@ -5,7 +5,7 @@ Mode: ultra
 Plan ID: `v1-03-knowledge-model-provenance`
 Branch: main
 Created: 2026-12-07
-Status: implemented locally — installed closure verified; artifact/network-isolation gates NOT RUN
+Status: implemented locally — verification gaps remediated; artifact/network-isolation gates NOT RUN
 
 ## Original Request
 v1-03-knowledge-model-provenance
@@ -220,6 +220,20 @@ Authority: Original Request governs product scope; project rules and dependency 
 - Documentation: `docs/knowledge-model.md`, `docs/adr/0008-portable-knowledge-graph.md`, README, vault format, architecture and threat model updated. `docs/v1-02-v1-03-handoff.md` records owner handoff acceptance. `/aif-docs` checkpoint satisfied by these targeted updates; no full docs-navigation retrofit was performed.
 - v1-02 roadmap checkbox remains open by design: handoff acceptance is recorded, milestone completion is an owner decision.
 - Artifact-wheelhouse and network-isolated CI gates remain `NOT RUN` because no operator-provisioned `KB_WHEELHOUSE` exists; no dependency or network capability was added. SQLite/FTS5 remains `NOT_ADOPTED` by policy.
+
+## Verification Remediation (2026-12-07)
+
+- Fixed the exact-edge-cap path result: an exhausted frontier now returns `no_path` rather than a false `budget_exhausted`; a genuine unconsumed entry still reports budget exhaustion.
+- Candidate stdin now refuses proposals with zero evidence IDs and uses strict duplicate-key/non-finite JSON parsing.
+- Provenance inspection re-hashes cited attachments, reports `attachments_missing`, uses `MAX_SOURCE_BYTES` for source excerpts, and only returns excerpts for current/historical anchors.
+- `graph_digest` now includes temporal fields, anchors, decisions, sources, transformations, events, trails, aliases and classifications.
+- `export` verifies each record hash, rejects envelopes over 64 MiB before writing, and performs a final pinned-session validation.
+- Non-rejected `supersedes` edges require `observed_at` and a newer source claim; the fixture supersession now carries ordered claim times and regenerated decision digests.
+- Ambiguous wikilinks return sorted note candidates; prefix candidates sort by normalized key then UUID; graph query output labels the temporal filter.
+- Added structured, redacted `knowledge_*` debug/warn events.
+- Added regression tests for path caps, zero-evidence candidates, ambiguous links, attachment status, temporal digesting, supersession direction, fixture manifests, export size, verbose redaction and temporal-filter labeling.
+- Local gates: **567 passed, 2 release-only skips**; Ruff clean (151 files); strict mypy clean (64 files); `ci/check-v1-02.sh` and `ci/check-v1-03.sh` pass.
+- Artifact-wheelhouse and network-isolated CI gates remain `NOT RUN`; no dependency or network capability was added.
 
 ## Offline Demonstration
 

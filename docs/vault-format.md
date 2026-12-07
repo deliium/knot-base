@@ -87,7 +87,10 @@ Canonical notes remain the authority for note content, aliases and trails. Schem
 records are decoded as read-only legacy views with a migration preview; they are never
 upgraded or rewritten by a read command. Two devices reading identical v2 records get
 identical typed values. Conflicts, duplicate keys/ids, unknown fields, invalid timestamps
-and wrong scalar types are refused with stable diagnostics.
+and wrong scalar types are refused with stable diagnostics. A non-rejected `supersedes`
+relation requires `observed_at` and a source claim observed later than its target; both
+assertions and their provenance remain stored. Portable export re-verifies record hashes,
+is capped at 64 MiB, and validates the final snapshot before writing.
 
 The local SQLite/FTS5 index is not required to survive a clone. `kb knowledge` rebuilds a
 bounded in-memory graph and validates portable records on every invocation. See

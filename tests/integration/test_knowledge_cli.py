@@ -252,12 +252,15 @@ def test_two_hop_path_and_neighbors_from_cli(tmp_path: Path) -> None:
     assert code == 0, stderr
     result = json.loads(stdout)["result"]
     assert result["state"] == "found"
+    assert result["temporal_filter"] == "unfiltered"
     assert [step["source"]["id"] for step in result["steps"]] == [a.value, b.value]
     assert [step["target"]["id"] for step in result["steps"]] == [b.value, c.value]
 
     code, stdout, _stderr = invoke(["knowledge", "neighbors", str(a), "--vault", str(vault), "--json"], tmp_path)
     assert code == 0
-    items = json.loads(stdout)["result"]["items"]
+    neighbors = json.loads(stdout)["result"]
+    items = neighbors["items"]
+    assert neighbors["temporal_filter"] == "unfiltered"
     assert [item["endpoint"]["id"] for item in items] == [b.value]
 
     code, stdout, _stderr = invoke(["knowledge", "path", str(c), str(a), "--vault", str(vault), "--json"], tmp_path)
@@ -310,3 +313,25 @@ def test_candidate_stdin_never_promotes(tmp_path: Path) -> None:
     assert code == 0
     found = json.loads(stdout)["result"]
     assert all(step["relation_id"] != proposal["record"]["id"] for step in found["steps"])
+
+
+def test_export_rejects_an_oversized_envelope_before_writing(tmp_path: Path) -> None:
+    vault = FIXTURES / "knowledge-vault"
+    with mock.patch.object(cli, "MAX_INTERCHANGE_BYTES", 10):
+        code, stdout, _stderr = invoke(["knowledge", "export", "--vault", str(vault)], tmp_path)
+    assert code == 2
+    assert "{" not in stdout
+
+
+def test_verbose_knowledge_logging_is_structured_and_redacted(tmp_path: Path) -> None:
+    vault = FIXTURES / "knowledge-vault"
+    a = "20000000-0000-4000-8000-000000000001"
+    c = "20000000-0000-4000-8000-000000000003"
+    code, _stdout, stderr = invoke(["knowledge", "path", a, c, "--vault", str(vault), "--json", "--verbose"], tmp_path)
+    assert code == 0
+    assert "knowledge_snapshot_validated" in stderr
+    assert "knowledge_graph_built" in stderr
+    assert "knowledge_command_completed" in stderr
+    assert "Measurement overview" not in stderr
+    assert a not in stderr
+    assert c not in stderr

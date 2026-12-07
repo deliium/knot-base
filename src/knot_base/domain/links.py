@@ -67,6 +67,7 @@ class ResolvedLink:
     block_status: AnchorStatus
     is_embed: bool
     diagnostics: tuple[Diagnostic, ...] = ()
+    candidate_paths: tuple[VaultRelativePath, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +224,7 @@ def _resolve(
         diagnostics: tuple[Diagnostic, ...] = (),
         heading_status: AnchorStatus = "none",
         block_status: AnchorStatus = "none",
+        candidate_paths: tuple[VaultRelativePath, ...] = (),
     ) -> ResolvedLink:
         return ResolvedLink(
             source,
@@ -236,6 +238,7 @@ def _resolve(
             block_status,
             is_embed,
             diagnostics,
+            candidate_paths,
         )
 
     if not target:
@@ -299,6 +302,7 @@ def _resolve(
                         None,
                         "none",
                         (_diagnostic("ambiguous_link", source, ref.span, target),),
+                        candidate_paths=tuple(sorted(suffix)),
                     )
                 elif "/" not in target:
                     basename_map = dict(context.by_basename)
@@ -312,6 +316,7 @@ def _resolve(
                             None,
                             "none",
                             (_diagnostic("ambiguous_link", source, ref.span, target),),
+                            candidate_paths=tuple(sorted(matches)),
                         )
 
     if not candidates:

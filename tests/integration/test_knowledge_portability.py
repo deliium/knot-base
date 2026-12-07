@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -22,7 +23,7 @@ from knot_base.application.knowledge_snapshot import load_knowledge_snapshot
 from knot_base.application.structure import StructureScanRequest, scan_structure
 from knot_base.cli import _graph_digest
 from knot_base.domain.identity import VaultFingerprint, VaultRelativePath
-from knot_base.domain.knowledge import Claim, Decision
+from knot_base.domain.knowledge import Claim, Decision, EvidenceId, RelationId, TemporalContext
 from knot_base.domain.knowledge_codec import (
     RecordRefusal,
     decode_record,
@@ -297,3 +298,50 @@ def test_provenance_excerpt_is_explicit_and_historical_archive_is_labelled(tmp_p
     assert inspected.excerpt.state == "ok"
     assert inspected.excerpt.text is not None
     assert inspected.excerpt.text.startswith("Specimen")
+
+
+def test_provenance_reports_cited_attachment_status(tmp_path: Path) -> None:
+    root = copy_fixture(tmp_path / "vault")
+    evidence_id = EvidenceId.parse("30000000-0000-4000-8000-000000000003")
+    evidence_path = root / ".knowledge/evidence" / f"{evidence_id.value}.json"
+    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+    evidence["record"]["attachments"] = ["assets/specimen.png"]
+    evidence_path.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    snapshot = load(root)
+    item = snapshot.evidence_item(evidence_id)
+    assert item is not None
+    with KnowledgeReadSession(root) as session:
+        inspected = inspect_evidence(snapshot, evidence_id, include_excerpt=True, reader=session, parser=PARSER)
+    assert inspected.state == "current"
+    assert inspected.attachments_missing == ()
+    assert inspected.excerpt is not None and inspected.excerpt.text == "Specimen"
+
+    (root / "assets/specimen.png").unlink()
+    snapshot = load(root)
+    with KnowledgeReadSession(root) as session:
+        missing = inspect_evidence(snapshot, evidence_id, include_excerpt=True, reader=session, parser=PARSER)
+    assert missing.state == "missing"
+    assert missing.attachments_missing == (VaultRelativePath("assets/specimen.png"),)
+    assert missing.excerpt is None
+
+
+def test_graph_digest_includes_temporal_context(tmp_path: Path) -> None:
+    root = copy_fixture(tmp_path / "vault")
+    original = load(root)
+    relation_id = RelationId.parse("40000000-0000-4000-8000-000000000005")
+    relation = original.relation(relation_id)
+    assert relation is not None
+    changed = replace(relation, temporal=TemporalContext(observed_at="2030-01-02T03:04:05Z"))
+    rewrite_record(root, changed, f".knowledge/relations/{relation_id.value}.json")
+    after = load(root)
+    assert _graph_digest(original) != _graph_digest(after)
+
+
+def test_knowledge_fixture_manifest_matches() -> None:
+    manifest_path = Path(__file__).parents[1] / "fixtures" / "knowledge-vault-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))["files"]
+    actual = hashes(FIXTURE)
+    assert actual == {path: record["sha256"] for path, record in manifest.items()}
+    for path, record in manifest.items():
+        assert (FIXTURE / path).stat().st_size == record["size"]

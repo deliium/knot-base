@@ -204,9 +204,6 @@ class InMemoryKnowledgeGraph:
         scanned = 0
         cutoff = False
         while queue:
-            if scanned >= query.max_edges:
-                cutoff = True
-                break
             current, depth = queue.popleft()
             for step in self._adjacency(current, query):
                 if scanned >= query.max_edges:

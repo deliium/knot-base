@@ -21,7 +21,7 @@ from knot_base.domain.knowledge import (
     Relation,
     RelationId,
 )
-from knot_base.domain.limits import MAX_NOTE_BYTES
+from knot_base.domain.limits import MAX_HASH_BYTES, MAX_NOTE_BYTES, MAX_SOURCE_BYTES
 from knot_base.domain.links import resolve_wikilink
 from knot_base.domain.provenance import (
     Evidence,
@@ -88,15 +88,39 @@ def _normalize(value: str) -> str:
     return unicodedata.normalize("NFC", value).strip().casefold()
 
 
+def _attachment_hashes(
+    evidence: Evidence,
+    reader: GuardedNoteReader,
+) -> tuple[dict[VaultRelativePath, ContentHash | None], tuple[VaultRelativePath, ...]]:
+    """Hash each cited attachment on the caller's pinned reader.
+
+    A missing or over-limit asset is represented explicitly as ``None`` so validation can
+    report it without pretending the citation is intact.
+    """
+
+    hashes: dict[VaultRelativePath, ContentHash | None] = {}
+    missing: list[VaultRelativePath] = []
+    for path in evidence.attachments:
+        read = reader.read(path, MAX_HASH_BYTES)
+        if isinstance(read, Ok):
+            hashes[path] = ContentHash.of_bytes(read.value)
+        else:
+            hashes[path] = None
+            missing.append(path)
+    return hashes, tuple(missing)
+
+
 def _note_candidates(snapshot: KnowledgeSnapshot, normalized: str) -> tuple[NoteId, ...]:
-    return tuple(
-        sorted(
-            note.id
-            for note in snapshot.notes
-            if _normalize(note.title).startswith(normalized)
-            or any(_normalize(alias).startswith(normalized) for alias in note.aliases)
-        )
-    )
+    matched: dict[NoteId, str] = {}
+    for note in snapshot.notes:
+        keys = [
+            key
+            for key in (_normalize(note.title), *(_normalize(alias) for alias in note.aliases))
+            if key.startswith(normalized)
+        ]
+        if keys:
+            matched[note.id] = min(keys)
+    return tuple(sorted(matched, key=lambda note_id: (matched[note_id], note_id.value)))
 
 
 def resolve_entity(
@@ -127,7 +151,11 @@ def resolve_entity(
         if resolved.target_kind == "note" and resolved.target_note_id is not None:
             return EntityResolution("resolved", "wikilink", resolved.target_note_id)
         if resolved.target_kind == "ambiguous":
-            return EntityResolution("ambiguous", "wikilink", candidates=())
+            by_path = dict(snapshot.identity_by_path)
+            candidates = tuple(
+                sorted({note_id for path in resolved.candidate_paths if (note_id := by_path.get(path)) is not None})
+            )
+            return EntityResolution("ambiguous", "wikilink", candidates=candidates)
         return EntityResolution("not_found", "wikilink")
 
     if _UUID_LIKE.match(value):
@@ -173,6 +201,8 @@ def _proposal_valid(snapshot: KnowledgeSnapshot, relation: Relation, existing: s
         return "unsupported_candidate_status"
     if relation.publication.state != "unreviewed":
         return "candidate_must_be_unreviewed"
+    if not relation.evidence_ids:
+        return "missing_evidence"
     if relation.id.value in existing:
         return "duplicate_relation_id"
     note_ids = {note.id for note in snapshot.notes}
@@ -236,35 +266,40 @@ def inspect_evidence(
     evidence = snapshot.evidence_item(evidence_id)
     if evidence is None:
         return EvidenceInspection("missing", None)
-    attachments: dict[VaultRelativePath, ContentHash | None] = {}
+    attachments, missing_attachments = _attachment_hashes(evidence, reader)
     anchor = evidence.anchor
     if isinstance(anchor, SourceAnchor):
         source = snapshot.source(anchor.source_id)
         if source is None:
-            return EvidenceInspection("missing", evidence)
+            return EvidenceInspection("missing", evidence, attachments_missing=missing_attachments)
         path = source.archive_path
         if path is None and hasattr(source.origin, "path"):
             path = source.origin.path
         if path is None:
-            return EvidenceInspection("missing", evidence)
-        read = reader.read(path, MAX_NOTE_BYTES)
+            return EvidenceInspection("missing", evidence, attachments_missing=missing_attachments)
+        read = reader.read(path, MAX_SOURCE_BYTES)
         raw = read.value if isinstance(read, Ok) else None
         check = validate_evidence(evidence, raw, None, attachments)
-        excerpt = None if raw is None else render_excerpt(evidence, raw) if include_excerpt else None
+        excerpt = (
+            render_excerpt(evidence, raw)
+            if include_excerpt and raw is not None and check.state in {"current", "historical"}
+            else None
+        )
         return EvidenceInspection(
             "historical" if check.state == "historical" else check.state,
             evidence,
             check,
             excerpt,
             historical=check.state == "historical",
+            attachments_missing=missing_attachments,
         )
 
     note_path = next((path for note_id, path in snapshot.note_paths if note_id == anchor.note_id), None)
     if note_path is None:
-        return EvidenceInspection("missing", evidence)
+        return EvidenceInspection("missing", evidence, attachments_missing=missing_attachments)
     read = reader.read(note_path, MAX_NOTE_BYTES)
     if not isinstance(read, Ok):
-        return EvidenceInspection("missing", evidence)
+        return EvidenceInspection("missing", evidence, attachments_missing=missing_attachments)
     raw = read.value
     parsed = parser.parse_document(note_path, raw)
     tree = None
@@ -289,6 +324,7 @@ def inspect_evidence(
         check,
         excerpt,
         historical=check.state == "historical",
+        attachments_missing=missing_attachments,
     )
 
 

@@ -20,6 +20,14 @@ SAFE_EVENTS = frozenset(
         "state_transition",
         "port_call",
         "log_failure",
+        "knowledge_snapshot_validated",
+        "knowledge_snapshot_partial",
+        "knowledge_records_decoded",
+        "knowledge_record_refused",
+        "knowledge_graph_built",
+        "knowledge_graph_query",
+        "knowledge_query_incomplete",
+        "knowledge_command_completed",
     }
 )
 SAFE_OPERATIONS = frozenset(

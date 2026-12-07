@@ -118,7 +118,9 @@ anchor as `stale`; an exact archived copy can still be inspected and is labelled
 
 Excerpts are produced only on explicit request, are limited to 8 KiB, are rendered as
 inert text and never appear in logs or default listings. Binary evidence can be verified
-by bytes but cannot be displayed as text.
+by bytes but cannot be displayed as text. Provenance inspection also re-hashes each cited
+attachment on the pinned read session and reports `attachments_missing` explicitly; it
+never treats an unreadable companion as an intact citation.
 
 ## Review decisions
 
@@ -149,9 +151,10 @@ endpoints. `contradicts` and `similar_to` are symmetric for traversal but stored
 Ordinary cycles are allowed; supersession cycles are invalid.
 
 Temporal fields are optional and independent: `observed_at`, half-open
-`valid_from`/`valid_until`, and an exact `software`/`version` condition. Supersession keeps
-the earlier assertion; queries can retain older versions with annotations. There is no
-winner selection.
+`valid_from`/`valid_until`, and an exact `software`/`version` condition. A non-rejected
+`supersedes` edge requires `observed_at` and must point from a claim observed later to one
+observed earlier. Supersession keeps the earlier assertion and its provenance; the explicit
+`supersedes` edge is the trace. There is no winner selection or silent replacement.
 
 ## Read-only graph primitives
 
@@ -159,7 +162,8 @@ winner selection.
 and `check-import` rebuild from the vault on every invocation.
 
 - `GraphQuery` bounds depth, nodes and edges and filters kinds, direction (out/in/both),
-  validity time, observation time and exact software version.
+  validity time, observation time and exact software version. Command results label the
+  selector state as `temporal_filter: unfiltered|filtered`.
 - Paths are shortest BFS paths with one deterministic predecessor per endpoint. Results
   are `found|no_path|budget_exhausted|incomplete_snapshot`; unsupported results are never
   invented.
@@ -169,8 +173,12 @@ and `check-import` rebuild from the vault on every invocation.
   `unreviewed`, with exact evidence. Refused proposals are reported per item; accepted
   proposals remain candidate-only and never enter confirmed adjacency.
 - `provenance --excerpt` is the only command that displays raw evidence text.
-- `export` is a portable envelope, not a vault backup. `check-import` validates the
-  envelope and exact companion bytes without writing or trusting destination metadata.
+- `export` is a portable envelope, not a vault backup. It re-verifies every record hash,
+  rejects an oversized envelope before writing, and performs a final pinned-session
+  validation. `check-import` validates the envelope and exact companion bytes without
+  writing or trusting destination metadata. Its `graph_digest` includes UUIDs, typed
+  edges, evidence anchors, temporal/status fields, decisions, trails and classifications,
+  so a changed date or provenance binding changes the digest.
 
 ## Entity resolution
 

@@ -11,6 +11,7 @@ import importlib.metadata
 import json
 import os
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -44,8 +45,18 @@ from knot_base.diagnostics import (
 from knot_base.domain.diagnostics import Diagnostic
 from knot_base.domain.frontmatter import parse_frontmatter
 from knot_base.domain.identity import CacheKey, ContentHash, NoteId, Revision, VaultFingerprint, VaultRelativePath
-from knot_base.domain.knowledge import ClaimEndpoint, ClaimId, Endpoint, EvidenceId, NoteEndpoint, Relation
+from knot_base.domain.knowledge import (
+    ClaimEndpoint,
+    ClaimId,
+    Endpoint,
+    EvidenceId,
+    NoteEndpoint,
+    Relation,
+    TemporalContext,
+)
 from knot_base.domain.knowledge_codec import (
+    MAX_INTERCHANGE_BYTES,
+    MAX_RECORD_BYTES,
     Interchange,
     InterchangeRecord,
     InterchangeSnapshot,
@@ -58,6 +69,7 @@ from knot_base.domain.knowledge_codec import (
 from knot_base.domain.knowledge_graph import GraphQuery
 from knot_base.domain.limits import MAX_MANIFEST_JSON_BYTES, MAX_NOTE_BYTES, MAX_SOURCE_BYTES
 from knot_base.domain.markdown import Frontmatter, MarkdownDocument
+from knot_base.domain.provenance import HttpOrigin, NoteAnchor, SourceAnchor, VaultPathOrigin
 from knot_base.domain.records import SourceRef
 from knot_base.domain.results import Err, Error, Ok, Result
 from knot_base.domain.sources import build_source_manifest, source_id_for
@@ -962,10 +974,27 @@ def _read_stdin(limit: int) -> Result[bytes]:
     return Ok(payload)
 
 
+def _proposal_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
+def _proposal_constant(_value: str) -> object:
+    raise ValueError("non-finite number")
+
+
 def _decode_proposal_array(raw: bytes) -> Result[tuple[Relation, ...]]:
     try:
-        payload = json.loads(raw.decode("utf-8", errors="strict"))
-    except (UnicodeDecodeError, ValueError):
+        payload = json.loads(
+            raw.decode("utf-8", errors="strict"),
+            object_pairs_hook=_proposal_pairs,
+            parse_constant=_proposal_constant,
+        )
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return Err(Error("INVALID_ARGUMENT"))
     if not isinstance(payload, list) or len(payload) > 50:
         return Err(Error("INVALID_ARGUMENT"))
@@ -1016,20 +1045,83 @@ def _legacy_previews(session: object, inventory: VaultInventory) -> tuple[list[d
     return previews, diagnostics
 
 
+def _temporal_digest_payload(temporal: TemporalContext) -> dict[str, object]:
+    return {
+        "observed_at": temporal.observed_at,
+        "valid_from": temporal.valid_from,
+        "valid_until": temporal.valid_until,
+        "software": temporal.software,
+        "version": temporal.version,
+    }
+
+
+def _anchor_digest_payload(anchor: object) -> dict[str, object]:
+    if isinstance(anchor, SourceAnchor):
+        return {
+            "kind": "source",
+            "source_id": str(anchor.source_id),
+            "snapshot_hash": anchor.snapshot_hash.value,
+            "start": anchor.byte_span.start,
+            "end": anchor.byte_span.end,
+            "section_label": anchor.section_label.label if anchor.section_label is not None else None,
+        }
+    assert isinstance(anchor, NoteAnchor)
+    return {
+        "kind": "note",
+        "note_id": anchor.note_id.value,
+        "node_id": str(anchor.node_id),
+        "snapshot_hash": anchor.snapshot_hash.value,
+        "start": anchor.span.start_byte,
+        "end": anchor.span.end_byte,
+        "start_line": anchor.span.start_line,
+        "end_line": anchor.span.end_line,
+        "tree_schema_version": anchor.tree_schema_version,
+        "parser_version": anchor.parser_version,
+        "binding": anchor.binding,
+    }
+
+
+def _source_origin_digest_payload(origin: object) -> dict[str, object]:
+    if isinstance(origin, VaultPathOrigin):
+        return {"kind": "vault_path", "path": origin.path.value}
+    assert isinstance(origin, HttpOrigin)
+    return {"kind": "http_uri", "uri": origin.uri}
+
+
 def _graph_digest(snapshot: KnowledgeSnapshot) -> str:
     import hashlib
 
     material = {
-        "notes": sorted(note.id.value for note in snapshot.notes),
+        "notes": sorted(
+            (
+                {
+                    "id": note.id.value,
+                    "kind": note.kind,
+                    "title": note.title,
+                    "path": note.path.value,
+                    "snapshot_hash": note.snapshot_hash.value,
+                    "aliases": list(note.aliases),
+                }
+                for note in snapshot.notes
+            ),
+            key=lambda item: str(item["id"]),
+        ),
         "claims": sorted(
             (
                 {
                     "id": claim.id.value,
                     "note_id": claim.note_id.value,
+                    "statement": claim.statement,
                     "origin": claim.origin,
                     "epistemic_status": claim.epistemic_status,
                     "evidence_ids": [item.value for item in claim.evidence_ids],
-                    "publication": claim.publication.state,
+                    "temporal": _temporal_digest_payload(claim.temporal),
+                    "publication": {
+                        "state": claim.publication.state,
+                        "decision_id": (
+                            claim.publication.decision_id.value if claim.publication.decision_id is not None else None
+                        ),
+                    },
                 }
                 for claim in snapshot.claims
             ),
@@ -1045,7 +1137,15 @@ def _graph_digest(snapshot: KnowledgeSnapshot) -> str:
                     "status": relation.status,
                     "epistemic_status": relation.epistemic_status,
                     "evidence_ids": [item.value for item in relation.evidence_ids],
-                    "publication": relation.publication.state,
+                    "temporal": _temporal_digest_payload(relation.temporal),
+                    "publication": {
+                        "state": relation.publication.state,
+                        "decision_id": (
+                            relation.publication.decision_id.value
+                            if relation.publication.decision_id is not None
+                            else None
+                        ),
+                    },
                 }
                 for relation in snapshot.relations
             ),
@@ -1055,13 +1155,107 @@ def _graph_digest(snapshot: KnowledgeSnapshot) -> str:
             (
                 {
                     "id": item.id.value,
+                    "anchor": _anchor_digest_payload(item.anchor),
                     "excerpt_hash": item.excerpt_hash.value,
                     "attribution": item.attribution,
+                    "confidence": item.confidence,
+                    "temporal": _temporal_digest_payload(item.temporal),
+                    "attachments": [path.value for path in item.attachments],
                 }
                 for item in snapshot.evidence
             ),
             key=lambda item: str(item["id"]),
         ),
+        "decisions": sorted(
+            (
+                {
+                    "id": item.id.value,
+                    "subject_kind": item.subject_kind,
+                    "subject_id": str(item.subject_id),
+                    "subject_digest": item.subject_digest.value,
+                    "evidence_digests": [
+                        {"id": digest.id.value, "digest": digest.digest.value} for digest in item.evidence_digests
+                    ],
+                    "endpoint_claim_digests": [
+                        {"id": digest.id.value, "digest": digest.digest.value} for digest in item.endpoint_claim_digests
+                    ],
+                    "outcome": item.outcome,
+                    "decided_at": item.decided_at,
+                    "actor_label": item.actor_label,
+                    "rationale": item.rationale,
+                }
+                for item in snapshot.decisions
+            ),
+            key=lambda item: str(item["id"]),
+        ),
+        "sources": sorted(
+            (
+                {
+                    "id": str(item.ref.id),
+                    "content_hash": item.ref.content_hash.value,
+                    "media_type": item.ref.media_type,
+                    "size": item.ref.size,
+                    "origin": _source_origin_digest_payload(item.origin),
+                    "archive_path": item.archive_path.value if item.archive_path is not None else None,
+                    "attribution": item.attribution,
+                    "observed_at": item.observed_at,
+                }
+                for item in snapshot.sources
+            ),
+            key=lambda item: str(item["id"]),
+        ),
+        "transformations": sorted(
+            (
+                {
+                    "id": item.id.value,
+                    "inputs": [evidence.value for evidence in item.inputs],
+                    "outputs": [evidence.value for evidence in item.outputs],
+                    "operation": item.operation,
+                    "decision_id": item.decision_id.value if item.decision_id is not None else None,
+                }
+                for item in snapshot.transformations
+            ),
+            key=lambda item: str(item["id"]),
+        ),
+        "events": sorted(
+            (
+                {
+                    "id": item.id.value,
+                    "event_kind": item.event_kind,
+                    "subject_kind": item.subject_kind,
+                    "subject_id": str(item.subject_id),
+                    "occurred_at": item.occurred_at,
+                    "evidence_ids": [evidence.value for evidence in item.evidence_ids],
+                    "transformation_id": (item.transformation_id.value if item.transformation_id is not None else None),
+                    "decision_id": item.decision_id.value if item.decision_id is not None else None,
+                }
+                for item in snapshot.events
+            ),
+            key=lambda item: str(item["id"]),
+        ),
+        "trails": sorted(
+            (
+                {
+                    "note_id": trail.note_id.value,
+                    "steps": [
+                        {
+                            "target_note_id": step.target_note_id.value,
+                            "explanation": step.explanation,
+                            "evidence_ids": [evidence.value for evidence in step.evidence_ids],
+                        }
+                        for step in trail.steps
+                    ],
+                }
+                for trail in snapshot.trails
+            ),
+            key=lambda item: str(item["note_id"]),
+        ),
+        "aliases": sorted(
+            ({"note_id": alias.note_id.value, "label": alias.label} for alias in snapshot.aliases),
+            key=lambda item: (str(item["note_id"]), str(item["label"])),
+        ),
+        "policies": list(snapshot.policies),
+        "classifications": sorted((item.kind, item.identifier, item.state) for item in snapshot.classifications),
         "diagnostics": sorted((item.code, item.severity, item.subject_ref or "") for item in snapshot.diagnostics),
     }
     encoded = json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -1077,6 +1271,7 @@ def _run_knowledge(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
     verbose = bool(args.verbose)
     configure_logging(sys.stderr, verbose=verbose)
     sink = DiagnosticSink(sys.stderr, clock, request_id)
+    started = time.monotonic()
     if verbose:
         sink.emit("command_started", "debug", operation="knowledge")
     resolved = _resolve_root(args)
@@ -1103,6 +1298,35 @@ def _run_knowledge(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
         if isinstance(snapshot, Err):
             return _finish_error("knowledge", args, snapshot.error, str(request_id), sink)
         state = snapshot.value
+        if verbose:
+            sink.emit(
+                "knowledge_records_decoded",
+                "debug",
+                count=len(state.claims)
+                + len(state.relations)
+                + len(state.evidence)
+                + len(state.decisions)
+                + len(state.transformations)
+                + len(state.events),
+            )
+            sink.emit("knowledge_snapshot_validated", "debug", count=len(state.notes))
+            refused = sum(
+                1
+                for item in state.diagnostics
+                if item.code
+                in {
+                    "invalid_knowledge_record",
+                    "unsupported_knowledge_schema",
+                    "knowledge_limit",
+                    "knowledge_conflict",
+                    "unsupported_relation_type",
+                    "invalid_knowledge_timestamp",
+                }
+            )
+            if refused:
+                sink.emit("knowledge_record_refused", "warning", count=refused)
+            if not state.complete or any(item.severity in {"warning", "blocking"} for item in state.diagnostics):
+                sink.emit("knowledge_snapshot_partial", "warning", count=len(state.diagnostics))
         if command == "lint":
             legacy, extra = _legacy_previews(session, inventory)
             diagnostics = (*state.diagnostics, *extra)
@@ -1182,18 +1406,22 @@ def _run_knowledge(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
             result = {
                 "state": inspection.state,
                 "historical": inspection.historical,
+                "evidence_id": None if inspection.evidence is None else inspection.evidence.id.value,
                 "check": None
                 if inspection.check is None
                 else {"state": inspection.check.state, "reason": inspection.check.reason},
                 "anchor": None if inspection.evidence is None else _anchor_payload(inspection.evidence.anchor),
                 "attribution": None if inspection.evidence is None else inspection.evidence.attribution,
                 "confidence": None if inspection.evidence is None else inspection.evidence.confidence,
+                "attachments_missing": [path.value for path in inspection.attachments_missing],
                 "temporal": None
                 if inspection.evidence is None
                 else {
                     "observed_at": inspection.evidence.temporal.observed_at,
                     "valid_from": inspection.evidence.temporal.valid_from,
                     "valid_until": inspection.evidence.temporal.valid_until,
+                    "software": inspection.evidence.temporal.software,
+                    "version": inspection.evidence.temporal.version,
                 },
                 "excerpt": None
                 if inspection.excerpt is None
@@ -1205,7 +1433,7 @@ def _run_knowledge(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
             }
             if inspection.evidence is None:
                 return _finish_error("knowledge", args, Error("NOT_FOUND"), str(request_id), sink)
-            if args.excerpt and inspection.excerpt is not None and inspection.excerpt.state != "ok":
+            if args.excerpt and (inspection.excerpt is None or inspection.excerpt.state != "ok"):
                 return _finish_error("knowledge", args, Error("NOT_FOUND"), str(request_id), sink)
             exit_override = 0
         elif command in {"path", "neighbors"}:
@@ -1222,13 +1450,26 @@ def _run_knowledge(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
             query = _knowledge_query(args, state)
             if isinstance(query, Err):
                 return _finish_error("knowledge", args, query.error, str(request_id), sink)
+            graph_started = time.monotonic()
             graph = _graph_for(state)
+            if verbose:
+                sink.emit(
+                    "knowledge_graph_built",
+                    "debug",
+                    count=len(state.confirmed_relations()),
+                    elapsed_ms=int((time.monotonic() - graph_started) * 1000),
+                )
             if command == "path":
                 assert target is not None
                 path_outcome = graph.path(source, target, query.value)
                 if isinstance(path_outcome, Err):
                     return _finish_error("knowledge", args, path_outcome.error, str(request_id), sink)
                 result = _path_payload(path_outcome.value)
+                result["temporal_filter"] = query.value.temporal_filter
+                if verbose:
+                    sink.emit("knowledge_graph_query", "debug", count=path_outcome.value.scanned_edges)
+                    if path_outcome.value.state in {"budget_exhausted", "incomplete_snapshot"}:
+                        sink.emit("knowledge_query_incomplete", "warning", count=1)
             else:
                 neighbor_outcome = graph.neighbors(source, query.value)
                 if isinstance(neighbor_outcome, Err):
@@ -1246,14 +1487,22 @@ def _run_knowledge(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
                         for item in page.items
                     ],
                     "truncated": page.truncated,
+                    "temporal_filter": query.value.temporal_filter,
                 }
+                if verbose:
+                    sink.emit("knowledge_graph_query", "debug", count=len(page.items))
+                    if page.truncated:
+                        sink.emit("knowledge_query_incomplete", "warning", count=1)
             exit_override = 0
         elif command == "export":
             records: list[InterchangeRecord] = []
             for metadata_entry in inventory.entries:
                 if metadata_entry.kind != "metadata" or not metadata_entry.path.value.endswith(".json"):
                     continue
-                read = session.read(metadata_entry.path, MAX_MANIFEST_JSON_BYTES)
+                if metadata_entry.content_hash is None:
+                    read = session.read(metadata_entry.path, MAX_RECORD_BYTES)
+                else:
+                    read = session.read_verified(metadata_entry.path, metadata_entry.content_hash, MAX_RECORD_BYTES)
                 if isinstance(read, Err):
                     return _finish_error("knowledge", args, read.error, str(request_id), sink)
                 export_decoded = decode_record(metadata_entry.path, read.value)
@@ -1273,9 +1522,24 @@ def _run_knowledge(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
                     tuple(sorted(note_paths)),
                 )
             )
-            validated = session.validate_root()
-            if isinstance(validated, Err):
-                return _finish_error("knowledge", args, validated.error, str(request_id), sink)
+            if len(envelope.encode("utf-8")) > MAX_INTERCHANGE_BYTES:
+                return _finish_error("knowledge", args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+            final = load_knowledge_snapshot(
+                inventory,
+                session,
+                compose_parser(),
+                session=session,
+                rules=rules,
+            )
+            if isinstance(final, Err):
+                return _finish_error("knowledge", args, final.error, str(request_id), sink)
+            if verbose:
+                sink.emit(
+                    "knowledge_command_completed",
+                    "debug",
+                    count=len(records),
+                    elapsed_ms=int((time.monotonic() - started) * 1000),
+                )
             print(envelope, end="")
             return 0
         elif command == "check-import":
@@ -1322,6 +1586,12 @@ def _run_knowledge(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
         checked = session.validate_root()
         if isinstance(checked, Err):
             return _finish_error("knowledge", args, checked.error, str(request_id), sink)
+        if verbose:
+            sink.emit(
+                "knowledge_command_completed",
+                "debug",
+                elapsed_ms=int((time.monotonic() - started) * 1000),
+            )
         if getattr(args, "json", False) or command == "lint":
             payload: dict[str, object] = {
                 "schema_version": 1,

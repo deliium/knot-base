@@ -465,6 +465,90 @@ def test_supersession_cycles_are_quarantined(tmp_path: Path) -> None:
     assert result.value.state_of("relation", second.id.value) == "quarantined"
 
 
+def test_supersedes_requires_observed_at_and_newer_source(tmp_path: Path) -> None:
+    a, b, _c, _r1, _r2 = build_two_hop_vault(tmp_path)
+    raw_a = (tmp_path / "A.md").read_bytes()
+    raw_b = (tmp_path / "B.md").read_bytes()
+    tree_a, tree_b = build_tree(raw_a, a, "A.md"), build_tree(raw_b, b, "B.md")
+    e1 = note_evidence(a, raw_a, tree_a, EvidenceId.parse("30000000-0000-4000-8000-000000000006"))
+    e2 = note_evidence(b, raw_b, tree_b, EvidenceId.parse("30000000-0000-4000-8000-000000000007"))
+    write_record(tmp_path, e1)
+    write_record(tmp_path, e2)
+    older = Claim(
+        id=ClaimId.parse("10000000-0000-4000-8000-000000000006"),
+        note_id=a,
+        statement="Older claim.",
+        origin="human_statement",
+        epistemic_status="asserted",
+        evidence_ids=(e1.id,),
+        temporal=TemporalContext(observed_at="2026-01-01T00:00:00Z"),
+        publication=Publication("accepted", DecisionId.parse("50000000-0000-4000-8000-000000000006")),
+    )
+    newer = Claim(
+        id=ClaimId.parse("10000000-0000-4000-8000-000000000007"),
+        note_id=b,
+        statement="Newer claim.",
+        origin="human_statement",
+        epistemic_status="asserted",
+        evidence_ids=(e2.id,),
+        temporal=TemporalContext(observed_at="2026-02-01T00:00:00Z"),
+        publication=Publication("accepted", DecisionId.parse("50000000-0000-4000-8000-000000000007")),
+    )
+    write_record(tmp_path, older)
+    write_record(tmp_path, newer)
+    write_record(tmp_path, decision_for_claim(older, e1, DecisionId.parse("50000000-0000-4000-8000-000000000006")))
+    write_record(tmp_path, decision_for_claim(newer, e2, DecisionId.parse("50000000-0000-4000-8000-000000000007")))
+
+    wrong_direction = Relation(
+        id=RelationId.parse("40000000-0000-4000-8000-000000000006"),
+        source=ClaimEndpoint("claim", older.id),
+        target=ClaimEndpoint("claim", newer.id),
+        kind="supersedes",
+        status="verified",
+        epistemic_status="asserted",
+        evidence_ids=(e1.id,),
+        temporal=TemporalContext(observed_at="2026-02-02T00:00:00Z"),
+        publication=Publication("accepted", DecisionId.parse("50000000-0000-4000-8000-000000000008")),
+    )
+    missing_observed_at = Relation(
+        id=RelationId.parse("40000000-0000-4000-8000-000000000007"),
+        source=ClaimEndpoint("claim", newer.id),
+        target=ClaimEndpoint("claim", older.id),
+        kind="supersedes",
+        status="verified",
+        epistemic_status="asserted",
+        evidence_ids=(e2.id,),
+        temporal=TemporalContext(),
+        publication=Publication("accepted", DecisionId.parse("50000000-0000-4000-8000-000000000009")),
+    )
+    write_record(tmp_path, wrong_direction)
+    write_record(
+        tmp_path,
+        decision_for_relation(
+            wrong_direction,
+            (e1,),
+            DecisionId.parse("50000000-0000-4000-8000-000000000008"),
+            endpoint_claims=((older, e1), (newer, e2)),
+        ),
+    )
+    write_record(tmp_path, missing_observed_at)
+    write_record(
+        tmp_path,
+        decision_for_relation(
+            missing_observed_at,
+            (e2,),
+            DecisionId.parse("50000000-0000-4000-8000-000000000009"),
+            endpoint_claims=((older, e1), (newer, e2)),
+        ),
+    )
+
+    with KnowledgeReadSession(tmp_path) as session:
+        result = load(tmp_path, session)
+    assert isinstance(result, Ok)
+    assert result.value.state_of("relation", wrong_direction.id.value) == "quarantined"
+    assert result.value.state_of("relation", missing_observed_at.id.value) == "quarantined"
+
+
 def test_root_replacement_is_detected_before_output(tmp_path: Path) -> None:
     build_two_hop_vault(tmp_path)
     moved = tmp_path.with_name(tmp_path.name + "-moved")

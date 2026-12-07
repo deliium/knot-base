@@ -81,8 +81,13 @@ fi
 PROVENANCE="$("$KB_PYTHON" -m knot_base.cli knowledge provenance \
   30000000-0000-4000-8000-000000000003 --excerpt --vault "$VAULT" --json)"
 EXCERPT="$(printf '%s' "$PROVENANCE" | assert_json result excerpt text)"
+EXCERPT_ID="$(printf '%s' "$PROVENANCE" | assert_json result evidence_id)"
 if [ "$EXCERPT" != '"Specimen"' ]; then
   echo "unexpected source excerpt: $EXCERPT" >&2
+  exit 1
+fi
+if [ "$EXCERPT_ID" != '"30000000-0000-4000-8000-000000000003"' ]; then
+  echo "unexpected source evidence id: $EXCERPT_ID" >&2
   exit 1
 fi
 

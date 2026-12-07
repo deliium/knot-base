@@ -230,6 +230,21 @@ def test_edge_budget_cutoff_and_exact_cap_success() -> None:
     assert cut.value.state == "budget_exhausted"
 
 
+def test_exact_edge_cap_with_empty_frontier_is_no_path() -> None:
+    graph = InMemoryKnowledgeGraph(REV, (relation(1, note(A), note(B)),))
+    result = graph.path(note(A), note(C), query(max_edges=1))
+    assert result.value.state == "no_path"
+    assert result.value.partial is False
+    assert result.value.scanned_edges == 1
+
+
+def test_exact_edge_cap_with_unconsumed_entry_is_budget_exhausted() -> None:
+    graph = InMemoryKnowledgeGraph(REV, (relation(1, note(A), note(B)), relation(2, note(A), note(C))))
+    result = graph.path(note(A), note(D), query(max_edges=1))
+    assert result.value.state == "budget_exhausted"
+    assert result.value.partial is True
+
+
 def test_node_budget_cutoff() -> None:
     graph = InMemoryKnowledgeGraph(REV, chain())
     result = graph.path(note(A), note(D), query(max_depth=3, max_nodes=2))
@@ -423,6 +438,19 @@ def test_entity_resolution_of_wikilinks_requires_origin() -> None:
     assert resolve_entity(snapshot, "[[Missing]]", origin_note_id=A).state == "not_found"
 
 
+def test_ambiguous_wikilink_returns_sorted_candidates() -> None:
+    notes = (
+        make_note(A, "Overview", "A.md"),
+        make_note(B, "North shared", "north/Shared.md"),
+        make_note(C, "South shared", "south/Shared.md"),
+    )
+    context, identity_pairs = make_link_context(notes)
+    snapshot = make_snapshot(notes, link_context=context, identity_pairs=identity_pairs)
+    result = resolve_entity(snapshot, "[[Shared]]", origin_note_id=A)
+    assert result.state == "ambiguous"
+    assert result.candidates == (B, C)
+
+
 def test_candidates_are_inert_and_proposals_are_validated() -> None:
     notes = (make_note(A, "A", "A.md"), make_note(B, "B", "B.md"))
     candidate = relation(300, note(A), note(B), kind="similar_to")
@@ -488,3 +516,21 @@ def test_candidate_publication_must_be_unreviewed() -> None:
     review = review_candidates(make_snapshot(notes), note(A), proposals=(proposed,))
     assert review.items == ()
     assert review.refusals[0].code == "candidate_must_be_unreviewed"
+
+
+def test_candidate_requires_at_least_one_evidence_id() -> None:
+    notes = (make_note(A, "A", "A.md"), make_note(B, "B", "B.md"))
+    proposed = Relation(
+        id=RelationId.parse("40000000-0000-4000-8000-000000000303"),
+        source=note(A),
+        target=note(B),
+        kind="derived_from",
+        status="inferred",
+        epistemic_status="uncertain",
+        evidence_ids=(),
+        temporal=TemporalContext(observed_at="2026-12-07T00:00:00Z"),
+        publication=Publication("unreviewed"),
+    )
+    review = review_candidates(make_snapshot(notes), note(A), proposals=(proposed,))
+    assert review.items == ()
+    assert review.refusals[0].code == "missing_evidence"

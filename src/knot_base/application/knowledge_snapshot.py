@@ -700,12 +700,25 @@ def load_knowledge_snapshot(
         claim_states[claim.id.value] = "confirmed"
 
     relation_states: dict[str, str] = {}
+    claims_by_id = {item.id.value: item for item in claims}
     for relation in relations:
-        endpoints_ok = _endpoint_exists(relation, note_by_id, {item.id.value: item for item in claims}, claim_states)
+        endpoints_ok = _endpoint_exists(relation, note_by_id, claims_by_id, claim_states)
         evidence_ok = bool(relation.evidence_ids) and all(
             evidence_states.get(item.value) in {"current", "historical"} for item in relation.evidence_ids
         )
-        if not endpoints_ok or not evidence_ok:
+        supersession_ok = True
+        if relation.kind == "supersedes" and relation.status != "rejected" and relation.publication.state != "rejected":
+            source_claim = claims_by_id.get(relation.source.id.value)
+            target_claim = claims_by_id.get(relation.target.id.value)
+            source_observed = source_claim.temporal.observation_key() if source_claim is not None else None
+            target_observed = target_claim.temporal.observation_key() if target_claim is not None else None
+            supersession_ok = (
+                relation.temporal.observed_at is not None
+                and source_observed is not None
+                and target_observed is not None
+                and source_observed > target_observed
+            )
+        if not endpoints_ok or not evidence_ok or not supersession_ok:
             relation_states[relation.id.value] = "quarantined"
             _add(bag, "invalid_verification", "warning", None, relation.id.value)
             continue
@@ -757,7 +770,6 @@ def load_knowledge_snapshot(
                 relation_states[relation.id.value] = "quarantined"
                 _add(bag, "invalid_verification", "warning", None, relation.id.value)
 
-    claims_by_id = {item.id.value: item for item in claims}
     for relation in relations:
         if relation.kind != "contradicts" or relation_states.get(relation.id.value) not in {"confirmed", "candidate"}:
             continue
