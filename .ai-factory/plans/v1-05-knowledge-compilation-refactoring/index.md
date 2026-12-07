@@ -5,7 +5,7 @@ Mode: ultra
 Plan ID / canonical description slug: `v1-05-knowledge-compilation-refactoring`  
 Branch: `main` (existing; no branch creation)  
 Created: 2026-12-08  
-Status: **Planning complete; local predecessor baseline verified on `main` at `40f6077` and with the working-tree v1-04 remediation; implementation has not started.**
+Status: **Implemented locally on `main` at `aa01fbf`, with post-verification remediation applied; local tests, Ruff, strict mypy and `ci/check-v1-05.sh` pass. Qualified release evidence remains operator-run.**
 
 ## Original Request
 v1-05-knowledge-compilation-refactoring

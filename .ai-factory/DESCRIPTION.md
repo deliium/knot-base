@@ -26,6 +26,14 @@ over the same application services. There is no separate visual editor or web ap
 - **v1-02:** read-only inventory, lossless Obsidian IR, `DocumentTree` manifests, link and
   asset reports, inert UUID drafts, content-addressed source staging and
   Markdown/HTML/text import. PDF/DOCX is `UNAVAILABLE` pending the qualification gate.
+- **v1-03:** portable `.knowledge/` notes, claims, evidence anchors, temporal candidates
+  and confirmed-only relations; read-only entity resolution and bounded graph queries.
+- **v1-04:** revision-bound SQLite FTS5 lexical index, structural/identity feed fusion,
+  L0/L1 grounded citations, strict context budgets and an optional dense-contract seam.
+- **v1-05:** draft-only knowledge compilation: frozen inputs, resumable decision
+  checkpoints, bounded evidence planning, CREATE/ENRICH/LINK/RECONCILE/SKIP decisions,
+  byte-preserving rendering, element-level lineage and immutable local draft envelopes.
+  Optional inference is off by default; v1-05 has no approval or apply route.
 
 ## Repository structure
 
@@ -35,8 +43,11 @@ src/knot_base/
   diagnostics.py    injected clock/id, structured redacted logging
   bootstrap.py      sole composition root (read/review/apply bundles)
   ports.py          provider Protocols
-  domain/           results, identity, records, changes, structure, indexes, retrieval, context (stdlib only)
-  application/      use cases (approval-aware workflow)
+  domain/           results, identity, records, changes, structure, indexes, retrieval,
+                    context, knowledge, provenance, compilation (stdlib only)
+  application/      use cases (inventory, retrieval, compilation, approval-aware workflow)
+  adapters/         Markdown/source parsers, FTS5 index, derived store, knowledge reader,
+                    bounded graph and optional stdlib HTTP inference
   runtime/          XDG paths, settings, guarded reads, doctor
 tools/              offline dependency/license gate and bootstrap
 requirements/       platforms, hashes, license ledger
@@ -50,16 +61,18 @@ ci/                 offline Linux runner and systemd templates
 Current: `kb --help`, `kb version`, `kb doctor [--vault ABSOLUTE_PATH] [--json]
 [--verbose]`, `kb vault inspect|parse|structure|ids`, `kb source import`,
 `kb knowledge lint|resolve|path|neighbors|candidates|provenance|export|check-import`,
-`kb index build`, `kb search`, `kb graph path`.
+`kb index build`, `kb search`, `kb graph path`, and draft-only
+`kb compile preview|stage|show`.
 
 The foundation also ships HHKR contracts (canonical note versus derived structural
 node, `DocumentTree`, derived index fingerprints, grounded retrieval results, context
 budgets and L0–L3 escalation). They are interfaces and validation only; the Markdown
 AST/tree belongs to v1-02, typed graph/provenance to v1-03 and retrieval to v1-04.
 
-Later v1 (not yet implemented): `kb vault inspect`, `kb source stage`, `kb analyze`,
-`kb proposals list|show|review`, `kb apply`, `kb recover`, `kb index rebuild`,
-`kb search`, `kb sync status`.
+Later v1 (not yet implemented): `kb apply`, `kb recover`, `kb proposals list|show|review`,
+`kb sync status`, plus optional provider qualification and comparative retrieval
+benchmarks. `kb vault inspect`, `kb source import`, `kb index build --rebuild`,
+`kb search` and `kb compile` already exist.
 
 ## Constraints
 

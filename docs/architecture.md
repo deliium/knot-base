@@ -96,7 +96,7 @@ The canonical vault always wins when runtime state lags or is lost.
    binding (fingerprint, device, inode). It issues an opaque in-process permit.
 7. **Apply.** `ChangeApplier` is the sole canonical writer. It re-verifies permit origin
    and binding, claims the decision exactly once, checks preconditions and staged blob
-   hashes, then writes with durable preimages and journaling (implemented by plan 05).
+   hashes, then writes with durable preimages and journaling (implemented by v1-06).
 8. **Index.** Only after a successful apply may the disposable index be rebuilt from
    the new canonical revision.
 
@@ -203,10 +203,10 @@ exposes L0/L1 only; `application/context_builder.py` renders cited context under
 whole-buffer budget. `adapters/vector_store.py` and `local_embeddings.py` implement the
 optional dense contract with fake/absent-provider fallback; no weights ship.
 
-The retrieval subsystem receives no vault writer, review gateway or network client. It
-owns retrieval-specific index schema and migrations; v1-06 still owns durable index
-lifecycle and canonical application. See `docs/retrieval.md` and ADR 0009
-(SQLite/FTS5 public-domain admission).
+The retrieval subsystem receives no vault writer, review gateway or network client. v1-04
+owns retrieval-specific index schema, generation publication and rebuild lifecycle; v1-06
+owns canonical application. See `docs/retrieval.md` and ADR 0009 (SQLite/FTS5
+public-domain admission).
 
 ## Compilation drafts
 

@@ -31,7 +31,7 @@ Analysis/indexing may run automatically. Durable writes are immutable typed
 `ChangeSet`s (`Create`, `Replace`, `Move`, `Archive`, `PublishMetadata`) with evidence
 mappings and issues. A human reviews the exact digest, scope and checkout binding; an
 in-process single-use `ApplyPermit` is verified against the live root device/inode. The
-sole `ChangeApplier` validates preconditions, journals and writes. Plan 05 implements the
+sole `ChangeApplier` validates preconditions, journals and writes. v1-06 implements the
 production writer/recovery engine; the foundation ships contracts, fakes and an AST
 boundary test only.
 
@@ -61,7 +61,7 @@ vault root, ChangeSet or approval capability. `kb vault inspect|parse|structure|
 `kb source import` are read-only with respect to the vault. v1-02 owns inventory, the
 loss-aware Markdown IR, `DocumentTree` construction, structural manifests, path-based
 link/asset reports and inert UUID drafts. v1-03 owns the graph/provenance pipeline;
-v1-05 owns reviewed application.
+v1-05 owns draft-only knowledge compilation and v1-06 owns reviewed application.
 
 ## Retrieval foundation
 
@@ -103,3 +103,22 @@ optionally expands confirmed graph neighbours and returns grounded L0/L1 citatio
 `adapters/vector_store.py` and `local_embeddings.py` implement the optional dense
 contract; no weights ship and `--dense local` reports `SEMANTIC_UNAVAILABLE` by default.
 Retrieval receives no vault writer, review gateway or network client.
+
+## v1-05 knowledge compilation
+
+`domain/compilation.py` and `domain/compilation_codec.py` define frozen subjects, typed
+CREATE/ENRICH/LINK/RECONCILE/SKIP decisions, output pieces, lineage rows, coverage
+counters and the versioned draft envelope. `application/compiler_snapshot.py` binds exact
+bytes, hashes, revision, checkout and policy; `compiler_retrieval.py` uses v1-04 L0/L1
+with bounded context; `compiler_decisions.py` is the pure decision engine;
+`compiler_inference.py` prepares explicitly consented inert suggestions;
+`compiler_render.py` copies source slices and generated framing separately;
+`compiler_lineage.py` verifies exact destinations and footnote context;
+`compiler_draft.py` publishes versioned local envelopes and verifies report/blob bindings
+on load. `adapters/llm_http.py` is the optional stdlib HTTP edge with a killable transport
+child.
+
+The compiler receives only read/analysis providers and a local derived store. It cannot
+obtain `ApprovalGateway`, `ApplyPermit`, `ChangeApplier` or a canonical write handle.
+Canonical application, approval, journaling and recovery remain v1-06. See
+`docs/compiler.md` and `docs/v1-05-v1-06-handoff.md`.

@@ -59,6 +59,6 @@ Indices and logs are not authoritative; the canonical Git vault is.
 - Hash equality proves bytes, not meaning. A human reviewer remains responsible for
   editorial and semantic preservation.
 - Filesystem metadata checks are not a multi-process transaction. Real writes need the
-  plan 05 journal, locks and recovery tests.
+  v1-06 journal, locks and recovery tests.
 - First-party `LICENSE` is CC0-1.0, which is not OSI-approved. Any public release that
   claims OSI licensing must resolve this separately from dependency admission.

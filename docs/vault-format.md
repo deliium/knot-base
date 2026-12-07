@@ -59,7 +59,7 @@ state may cost time to rebuild, but it never rewrites canonical content.
 - An original may be retained in the vault (as in the fixture) or referenced externally
   with a non-secret locator plus digest. A missing material warning must appear on
   another device; the canonical note remains readable.
-- Plans 02/03 validate and render these records against actual input; plan 05 applies
+- v1-02/v1-03 validate and render these records against actual input; v1-06 applies
   writes through the approval boundary.
 
 ## Schema version 2
