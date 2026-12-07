@@ -208,6 +208,7 @@ class EmbeddingRequest:
     model_version: str = ""
     pooling: Literal["none", "mean", "cls", "last_token"] = "none"
     normalize: bool = False
+    purpose: Literal["query", "passage"] = "passage"
 
     def __post_init__(self) -> None:
         if not self.texts or len(self.texts) > 1024:
@@ -218,6 +219,8 @@ class EmbeddingRequest:
             raise ValueError("dimensions are out of range")
         if self.pooling not in {"none", "mean", "cls", "last_token"}:
             raise ValueError("unknown embedding pooling strategy")
+        if self.purpose not in {"query", "passage"}:
+            raise ValueError("unknown embedding purpose")
 
 
 @dataclass(frozen=True, slots=True)

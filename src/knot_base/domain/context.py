@@ -49,6 +49,20 @@ class CodepointTokenCounter:
 
 
 @dataclass(frozen=True, slots=True)
+class Utf8ByteEstimateTokenCounter:
+    """Conservative offline estimate: one token per three UTF-8 bytes.
+
+    This is deliberately labelled as an estimate. It is not a model tokenizer and must
+    not be used to promise an exact model context window.
+    """
+
+    name: str = "utf8-byte-estimate-v1"
+
+    def count(self, text: str) -> int:
+        return (len(text.encode("utf-8")) + 2) // 3
+
+
+@dataclass(frozen=True, slots=True)
 class ContextBudget:
     max_tokens: int
     max_bytes: int

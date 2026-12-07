@@ -21,6 +21,7 @@ from knot_base.domain.knowledge import (
 from knot_base.domain.knowledge_graph import (
     MAX_NEIGHBOR_OUTPUT,
     ExpandedNode,
+    ExpansionPage,
     GraphNeighbor,
     GraphQuery,
     NeighborPage,
@@ -218,8 +219,11 @@ class InMemoryKnowledgeGraph:
                     continue
                 step_key = _key(step.target)
                 if step_key == target_key:
+                    if len(visited) >= query.max_nodes:
+                        cutoff = True
+                        continue
                     predecessor[step_key] = (current, step)
-                    return ok(PathResult("found", self._reconstruct(predecessor, step_key), scanned, len(visited)))
+                    return ok(PathResult("found", self._reconstruct(predecessor, step_key), scanned, len(visited) + 1))
                 if step_key in visited:
                     continue
                 if len(visited) >= query.max_nodes:
@@ -235,6 +239,44 @@ class InMemoryKnowledgeGraph:
         if not self._complete:
             return ok(PathResult("incomplete_snapshot", (), scanned, len(visited), partial=True))
         return ok(PathResult("no_path", (), scanned, len(visited)))
+
+    def expand_bounded(self, endpoint: Endpoint, query: GraphQuery) -> Result[ExpansionPage]:
+        """Bounded BFS that exposes truncation instead of a silent prefix."""
+
+        if not self._checked(query):
+            return err("STALE_REVISION")
+        if query.max_depth == 0:
+            return ok(ExpansionPage((ExpandedNode(endpoint, 0),), 0, False, "complete"))
+        visited: set[_Key] = {_key(endpoint)}
+        nodes: list[ExpandedNode] = [ExpandedNode(endpoint, 0)]
+        queue: deque[tuple[Endpoint, int]] = deque([(endpoint, 0)])
+        scanned = 0
+        partial = False
+        while queue:
+            current, depth = queue.popleft()
+            if depth >= query.max_depth:
+                continue
+            adjacency = self._adjacency(current, query)
+            if query.max_degree is not None and len(adjacency) > query.max_degree:
+                adjacency = adjacency[: query.max_degree]
+                partial = True
+            for step in adjacency:
+                if scanned >= query.max_edges:
+                    return ok(ExpansionPage(tuple(nodes), scanned, True, "edge_budget"))
+                scanned += 1
+                if not self._eligible(step, query):
+                    continue
+                target_key = _key(step.target)
+                if target_key in visited:
+                    continue
+                if len(visited) >= query.max_nodes:
+                    return ok(ExpansionPage(tuple(nodes), scanned, True, "node_budget"))
+                visited.add(target_key)
+                nodes.append(ExpandedNode(step.target, depth + 1, step.relation.id, step.direction))
+                queue.append((step.target, depth + 1))
+        if partial:
+            return ok(ExpansionPage(tuple(nodes), scanned, True, "degree_budget"))
+        return ok(ExpansionPage(tuple(nodes), scanned, False, "complete"))
 
     def _reconstruct(self, predecessor: dict[_Key, tuple[Endpoint, _Step]], final: _Key) -> tuple[PathStep, ...]:
         steps: list[PathStep] = []

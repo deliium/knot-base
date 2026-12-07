@@ -44,6 +44,7 @@ class GraphQuery:
     max_depth: int = DEFAULT_MAX_DEPTH
     max_nodes: int = DEFAULT_MAX_NODES
     max_edges: int = DEFAULT_MAX_EDGES
+    max_degree: int | None = None
 
     def __post_init__(self) -> None:
         if self.direction not in {"out", "in", "both"}:
@@ -63,6 +64,10 @@ class GraphQuery:
             raise ValueError("max_nodes is out of range")
         if not 1 <= self.max_edges <= HARD_MAX_EDGES:
             raise ValueError("max_edges is out of range")
+        if self.max_degree is not None and (
+            type(self.max_degree) is not int or not 1 <= self.max_degree <= HARD_MAX_EDGES
+        ):
+            raise ValueError("max_degree is out of range")
         if self.as_of is not None:
             TemporalContext(valid_from=self.as_of)
         if self.observed_by is not None:
@@ -120,6 +125,24 @@ class PathResult:
     partial: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class ExpansionPage:
+    """Bounded expansion with explicit truncation information."""
+
+    nodes: tuple[ExpandedNode, ...]
+    edges_examined: int = 0
+    partial: bool = False
+    reason: str = "complete"
+
+    def __post_init__(self) -> None:
+        if self.edges_examined < 0:
+            raise ValueError("expansion edge count must be nonnegative")
+        if not self.reason.strip():
+            raise ValueError("expansion reason is required")
+        if self.partial and self.reason == "complete":
+            raise ValueError("a partial expansion requires a truncation reason")
+
+
 __all__ = [
     "DEFAULT_MAX_DEPTH",
     "DEFAULT_MAX_EDGES",
@@ -130,6 +153,7 @@ __all__ = [
     "MAX_NEIGHBOR_OUTPUT",
     "PAIR_RANGE",
     "ExpandedNode",
+    "ExpansionPage",
     "GraphDirection",
     "GraphNeighbor",
     "GraphQuery",
