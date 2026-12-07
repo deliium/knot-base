@@ -5,7 +5,7 @@ Mode: ultra
 Plan ID: `v1-03-knowledge-model-provenance`
 Branch: main
 Created: 2026-12-07
-Status: implemented locally — qualified release gates NOT RUN
+Status: implemented locally — installed closure verified; artifact/network-isolation gates NOT RUN
 
 ## Original Request
 v1-03-knowledge-model-provenance
@@ -118,7 +118,7 @@ Rationale: implement the provenance/source-locator and typed graph portion of v1
 | Dependency or gate | Status during planning | Evidence / implementation condition |
 |---|---|---|
 | v1-01 foundation | Local pass; retrofit present | `.ai-factory/plans/v1-01-project-foundation-architecture/index.md` has Tasks 1–18 checked. `docs/v1-01-existing-plan-and-implementation-retrofit.md` records conditional local pass. Inspected actual `NoteId`, `SourceSpan`, `DocumentTree`, `GraphIndex`/`GraphExtractionProvider`, legacy graph records, and read/review/apply composition. These are graph/provider contracts, not production typed graph or retrieval. |
-| v1-02 rich ingestion | Local pass; **formal signoff pending** | `.ai-factory/plans/v1-02-vault-source-ingestion/index.md` has Tasks 1–25 checked and local verification; `docs/v1-02-v1-03-handoff.md` exists. Inspected `ObsidianMarkdownParser.parse_document`, `build_document_tree`, `StructuralArtifact`, inventory, link resolution and source staging. The v1-02 index explicitly leaves the roadmap checkbox open pending owner acceptance. |
+| v1-02 rich ingestion | Local pass; **owner handoff acceptance recorded 2026-12-07** | `.ai-factory/plans/v1-02-vault-source-ingestion/index.md` has Tasks 1–25 checked and local verification; `docs/v1-02-v1-03-handoff.md` contains the owner acceptance record. Inspected `ObsidianMarkdownParser.parse_document`, `build_document_tree`, `StructuralArtifact`, inventory, link resolution and source staging. The v1-02 roadmap milestone checkbox remains an owner milestone decision, not a handoff blocker. |
 | Current checkout (`main`) | Verified locally | `.venv/bin/python -m pytest -q` with dedicated temp base: **427 passed, 2 release-only skips**. `bash ci/check-v1-02.sh` passed; Ruff lint and format passed (129 files formatted); strict mypy passed (56 source files). No dependency/tool was installed. |
 | Qualified wheelhouse and network isolation | **NOT RUN**, release gates | No `KB_WHEELHOUSE`. When provisioned, run `.venv/bin/python tools/check_dependencies.py --phase artifacts --platform linux-x86_64-cpython312 --wheelhouse "$KB_WHEELHOUSE"` and `unshare --user --map-root-user --net -- bash ci/check-linux.sh linux-x86_64-cpython312 "$KB_WHEELHOUSE"`. Record actual results; do not interpret local passes as release qualification. |
 
@@ -203,8 +203,7 @@ Authority: Original Request governs product scope; project rules and dependency 
 
 ## Blocking Open Questions
 
-- v1-02 formal owner acceptance is not recorded. This bundle remains conditional until the predecessor gate is satisfied.
-- Physical SQLite tables remain blocked by the documented license policy. Resolving it is outside this graph plan and is unnecessary for the in-memory acceptance cases.
+- Physical SQLite tables remain blocked by the documented license policy. Resolving it is outside this graph plan and is unnecessary for the in-memory acceptance cases. The v1-02 handoff acceptance is recorded; its roadmap checkbox remains an owner milestone decision and does not block this plan.
 
 ## Definition of Done
 
@@ -217,9 +216,10 @@ Authority: Original Request governs product scope; project rules and dependency 
 
 - Tasks 1–8 completed locally on `main` in two local commits; no branch, worktree, push or PR.
 - Local gates: 557 passed, 2 release-only skips; Ruff clean (151 files); strict mypy clean (64 files); `ci/check-v1-02.sh` and `ci/check-v1-03.sh` pass.
-- Documentation: `docs/knowledge-model.md`, `docs/adr/0008-portable-knowledge-graph.md`, README, vault format, architecture and threat model updated. `/aif-docs` checkpoint satisfied by these targeted updates; no full docs restructure was performed.
-- v1-02 roadmap checkbox remains open: owner acceptance was recorded for this implementation run only.
-- Qualified wheelhouse and network-isolated gates remain `NOT RUN`; no dependency or network capability was added. SQLite/FTS5 remains `NOT_ADOPTED`.
+- Installed dependency closure: `tools/check_dependencies.py --phase installed --platform linux-x86_64-cpython312` passes after removing an unapproved stray PyYAML and restoring the lock-approved pip 25.0.1 in the local venv. No repository dependency changed.
+- Documentation: `docs/knowledge-model.md`, `docs/adr/0008-portable-knowledge-graph.md`, README, vault format, architecture and threat model updated. `docs/v1-02-v1-03-handoff.md` records owner handoff acceptance. `/aif-docs` checkpoint satisfied by these targeted updates; no full docs-navigation retrofit was performed.
+- v1-02 roadmap checkbox remains open by design: handoff acceptance is recorded, milestone completion is an owner decision.
+- Artifact-wheelhouse and network-isolated CI gates remain `NOT RUN` because no operator-provisioned `KB_WHEELHOUSE` exists; no dependency or network capability was added. SQLite/FTS5 remains `NOT_ADOPTED` by policy.
 
 ## Offline Demonstration
 

@@ -1,5 +1,7 @@
 # Canonical Knowledge Model, Typed Graph and Provenance
 
+[← Vault format](vault-format.md) · [Back to README](../README.md) · [Architecture →](architecture.md)
+
 Status: v1-03 design and implementation reference (2026-12-07).
 
 This page defines the small canonical model that lets Knot Base keep readable Obsidian
@@ -208,3 +210,9 @@ that policy is resolved.
 No automated semantic extraction from every file, no GraphRAG community clustering, no
 mandatory graph database, no semantic merge or auto-verification, no custom viewer, and no
 network/model dependency in this milestone.
+
+## See Also
+
+- [Vault format](vault-format.md) — canonical vs local data and `.knowledge/` layout
+- [Architecture](architecture.md) — layers, ownership and capability boundaries
+- [ADR 0008](adr/0008-portable-knowledge-graph.md) — rationale and trade-offs

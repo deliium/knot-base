@@ -33,6 +33,14 @@ push was created. The vault fixture bytes were not modified.
 - Embeddings, LLM, network providers (optional, later).
 - Obsidian UI/plugin (v2).
 
+## Owner acceptance
+
+Recorded 2026-12-07: the owner accepted the v1-02 handoff evidence for the v1-03
+implementation run on `main`. This records formal acceptance of the handoff, not a claim
+that the broader v1-02 roadmap milestone is complete; the roadmap checkbox remains open
+pending the owner's milestone decision. No canonical bytes changed.
+
 ## Next command
 
-`/aif-plan v1-03-sources-and-parsing`
+`/aif-plan v1-03-knowledge-model-provenance` (exact plan ID; the older
+`v1-03-sources-and-parsing` suggestion is superseded).

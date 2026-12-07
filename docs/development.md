@@ -145,6 +145,26 @@ See `docs/dependencies.md` for the candidate comparison template. PageIndex, QMD
 OpenKB, Cognee, Graphify, LightRAG, Graphiti, HippoRAG, Docling, MarkItDown and HTTP
 clients remain unadopted candidates.
 
+## v1-03 knowledge commands
+
+Read-only typed graph and provenance:
+
+```text
+kb knowledge lint --vault ABS [--json]
+kb knowledge resolve QUERY [--origin NOTE_UUID] --vault ABS [--json]
+kb knowledge path FROM TO --vault ABS [--type KIND] [--direction out|in|both] [--json]
+kb knowledge neighbors ENDPOINT --vault ABS [--direction out|in|both] [--json]
+kb knowledge candidates ENDPOINT [--proposal-stdin] --vault ABS [--json]
+kb knowledge provenance EVIDENCE_UUID [--excerpt] --vault ABS [--json]
+kb knowledge export --vault ABS
+kb knowledge check-import --vault ABS [--json] < envelope.json
+```
+
+These commands rebuild a bounded in-memory graph on every invocation; nothing is written
+to the vault or XDG. The offline demo is `bash ci/check-v1-03.sh`. See
+`docs/knowledge-model.md` for schema-v2 records, evidence trust boundaries and the
+storage-neutral row contract.
+
 ## v1-02 commands and cache layout
 
 Read-only commands:

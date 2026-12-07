@@ -9,6 +9,9 @@ COMMANDS = (
     "vault structure",
     "vault ids",
     "source import",
+    "knowledge lint",
+    "knowledge path",
+    "knowledge export",
 )
 
 
