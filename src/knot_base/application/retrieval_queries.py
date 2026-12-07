@@ -125,6 +125,19 @@ def _ground(view: RetrievalSnapshot, hit: IndexRowHit) -> tuple[_Grounded | None
     return _Grounded(row=row, candidate=candidate, citation=citation), None
 
 
+def _feed_names(
+    hits: tuple[IndexRowHit, ...],
+    graph_candidates: tuple[GraphCandidate, ...],
+    dense_candidates: tuple[DenseCandidate, ...],
+) -> tuple[str, ...]:
+    feeds = {str(hit.feed) for hit in hits}
+    if graph_candidates:
+        feeds.add("graph")
+    if dense_candidates:
+        feeds.add("dense")
+    return tuple(sorted(feeds))
+
+
 def _path_for(feeds: set[str]) -> str:
     if "graph" in feeds:
         return "graph"
@@ -358,23 +371,44 @@ class RetrievalQueries:
         rows = self._index.search(self._view.generation, options)
         if not isinstance(rows, Ok):
             return rows
+        index_hits = rows.value
+        if options.origin is not None:
+            if options.origin not in {meta.note_id for meta in self._view.notes}:
+                return err("INVALID_ARGUMENT")
+            allowed = self._view.linked_notes(options.origin)
+            index_hits = tuple(hit for hit in index_hits if hit.row.note_id in allowed)
         dense_candidates: tuple[DenseCandidate, ...] = ()
+        exploratory: tuple[RetrievalCandidate, ...] = ()
         if options.dense == "local":
             if self._dense is None:
                 diagnostics.append("SEMANTIC_UNAVAILABLE")
             else:
                 dense_result = self._dense(options)
                 if isinstance(dense_result, Ok):
-                    dense_candidates = tuple(
-                        item for item in dense_result.value if item.note_id in {hit.row.note_id for hit in rows.value}
-                    )
-                    if len(dense_result.value) != len(dense_candidates):
+                    indexed_notes = {hit.row.note_id for hit in index_hits}
+                    dense_candidates = tuple(item for item in dense_result.value if item.note_id in indexed_notes)
+                    dense_only = tuple(item for item in dense_result.value if item.note_id not in indexed_notes)
+                    if dense_only:
                         diagnostics.append("DENSE_EXPLORATORY_ONLY")
+                        exploratory = tuple(
+                            RetrievalCandidate(
+                                note_id=item.note_id,
+                                note_content_hash=item.note_hash,
+                                node_id=item.node_id,
+                                span=item.span,
+                                result_type="block",
+                                score=item.score,
+                                rank=rank,
+                                path="semantic",
+                                origin="derived_index",
+                            )
+                            for rank, item in enumerate(dense_only, start=1)
+                        )
                 else:
                     diagnostics.append("SEMANTIC_UNAVAILABLE")
         graph_candidates: tuple[GraphCandidate, ...] = ()
         if graph_requested and self._graph is not None:
-            base = _merge_hits(self._view, rows.value, limit=options.limit)
+            base = _merge_hits(self._view, index_hits, limit=options.limit)
             seeds: list[NoteId] = []
             for hit in base[0]:
                 if hit.candidate.note_id not in seeds:
@@ -385,7 +419,7 @@ class RetrievalQueries:
                 diagnostics.append(f"GRAPH_{page.reason.upper()}")
         served, merge_diagnostics = _merge_hits(
             self._view,
-            rows.value,
+            index_hits,
             limit=options.limit,
             graph_candidates=graph_candidates,
             dense_candidates=dense_candidates,
@@ -410,8 +444,9 @@ class RetrievalQueries:
                     effective_level=effective,
                     result=result,
                     hits=(),
+                    exploratory=exploratory,
                     context=None,
-                    feeds=tuple(sorted({str(hit.feed) for hit in rows.value})),
+                    feeds=_feed_names(index_hits, graph_candidates, dense_candidates),
                     partial=self._view.coverage.partial,
                     diagnostics=tuple(sorted(set(diagnostics))),
                 )
@@ -459,8 +494,9 @@ class RetrievalQueries:
                 effective_level=effective,
                 result=result,
                 hits=served,
+                exploratory=exploratory,
                 context=context,
-                feeds=tuple(sorted({str(hit.feed) for hit in rows.value})),
+                feeds=_feed_names(index_hits, graph_candidates, dense_candidates),
                 partial=self._view.coverage.partial,
                 diagnostics=tuple(sorted(set(diagnostics))),
             )

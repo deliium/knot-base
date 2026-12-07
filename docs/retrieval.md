@@ -11,7 +11,7 @@ or downloaded automatically, and currently **NOT TESTED** as a real local runtim
 kb index build --vault /abs/vault [--rebuild] [--dense off|local] [--json]
 kb search "query" --vault /abs/vault [--level l0|l1|l2|l3] [--limit N]
            [--note UUID] [--path REL] [--source SOURCE_ID] [--heading TEXT]
-           [--tag TAG] [--graph] [--dense off|local]
+           [--tag TAG] [--origin UUID] [--graph] [--dense off|local]
            [--dense-variant raw-leaf-v1|heading-leaf-v1]
            [--context-tokens N] [--json]
 kb graph path --from ENDPOINT --to ENDPOINT --vault /abs/vault
@@ -76,8 +76,9 @@ NFC/casefolded before indexing and querying.
 ## Fusion, graph and context
 
 - Feeds: identity, lexical (BM25 weights `8,6,4,2,5,1,3`), surface, heading-restricted
-  structural and low-weight Russian suffix. Explicit UUID/path/tag/heading filters are hard
-  constraints, not score bonuses.
+  structural and low-weight Russian suffix. Explicit UUID/path/tag/heading/source and
+  wikilink-`--origin` filters are hard constraints, not score bonuses. `--origin` restricts
+  results to note targets of the origin note's resolved outgoing wikilinks.
 - Fusion is deterministic reciprocal rank fusion `sum(1/(60+rank))` using exact rational
   accumulation; the suffix contribution is half weight and only when the unit was absent
   from normal lexical/surface feeds. Ties sort by note UUID, span and node id.
@@ -106,35 +107,45 @@ tested with fakes. A real local profile (`intfloat/multilingual-e5-small`, ONNX 
 384 dimensions, mean pooling, L2 normalization, `query:`/`passage:` prefixes) requires an
 operator-provisioned model directory plus a qualified native runtime. Neither ships here,
 so `--dense local` currently returns normal vectorless results with
-`SEMANTIC_UNAVAILABLE`. Dense-only suggestions are exploratory and never become citations
-or confirmed relations. Qualification status is recorded in
+`SEMANTIC_UNAVAILABLE`. Dense-only suggestions are returned in a separate `exploratory`
+array with `method: semantic`, never in ranked evidence hits, and never become citations or
+confirmed relations. Qualification status is recorded in
 [`retrieval-adapter-qualification.md`](retrieval-adapter-qualification.md).
 
 ## Measured benchmark (these fixtures only)
 
 `tools/benchmark_retrieval.py --strategies lexical,l1,l1-graph --json` over
-`tests/fixtures/retrieval-judgments.json` (11 cases, two synthetic vaults; one warmup and
-five measured repetitions per query):
+`tests/fixtures/retrieval-judgments.json` (13 cases, two synthetic vaults; one warmup and
+five measured repetitions per query, 65 samples per strategy):
 
 | Strategy | Recall@1 | Recall@5 | Recall@10 | MRR@10 | False evidence | Mean context tokens | Median / p95 ms |
 |---|---|---|---|---|---|---|---|
-| lexical only | 0.778 | 0.889 | 0.889 | 0.833 | 0.0 | 0 | 0.54 / 0.68 |
-| L1 lexical+structural | 0.778 | 0.889 | 0.889 | 0.800 | 0.0 | 93.9 | 0.70 / 0.91 |
-| L1 + approved graph | 0.778 | 0.889 | 0.889 | 0.800 | 0.0 | 103.4 | 0.74 / 1.13 |
+| lexical only | 0.773 | 0.864 | 0.864 | 0.864 | 0.0 | 0 | 0.61 / 0.81 |
+| L1 lexical+structural | 0.773 | 0.864 | 0.864 | 0.836 | 0.0 | 95.7 | 0.77 / 0.96 |
+| L1 + approved graph | 0.773 | 0.864 | 0.909 | 0.836 | 0.0 | 105.2 | 0.83 / 1.31 |
 
-These numbers describe a tiny synthetic corpus. They do **not** prove a general
-improvement from hierarchy or graph expansion; on this corpus both structural and graph
-variants ranked the same identities at rank 1 with more context tokens. Dense variants
-remain `NOT TESTED`. No invented scores are reported.
+The same run reports an index size of 118,784 bytes, peak RSS of about 30 MiB, zero
+generative calls, zero local embedding calls and zero duplicate hits. `l1-graph` reports
+`graph` among its active feeds; `l1` reports `structural`. These figures are machine- and
+corpus-specific; they are measurements, not targets.
+
+These numbers describe a tiny synthetic corpus. Graph expansion added one target at a rank
+below 1 in the dedicated graph-expansion case, improving Recall@10 from 0.864 to 0.909
+while MRR@10 stayed at 0.836; structural text alone did not change Recall@1. That is not a
+general improvement claim for hierarchy or graph expansion. Dense variants remain
+`NOT TESTED`. No invented scores are reported.
 
 ## Incremental refresh and recovery
 
 Per-note fingerprints (`note_id`, note hash, units digest, unit count) reuse unchanged
 notes and replace changed/removed ones. Moves update path postings; a metadata-only or
-rename update does not invalidate unrelated units. A changed embedding input key
+rename update does not invalidate unrelated units. Deleted notes are removed, and replacing
+a referenced asset advances the revision/generation. A changed embedding input key
 invalidates only the affected vectors once a qualified dense build exists. File mtimes and
 Git diffs alone are never treated as equality. Builds revalidate the pinned source
 observation immediately before publication; concurrent changes yield `STALE_REVISION`.
+Readers refuse a hot journal with `RECOVERY_REQUIRED`; only an explicit build reconciles or
+replaces the store and clears stale journal sidecars.
 
 ## Security boundaries
 

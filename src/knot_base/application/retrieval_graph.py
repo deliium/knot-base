@@ -112,30 +112,26 @@ def expand_for_search(
     if graph is None or not seeds:
         return (), None
     query = search_graph_query(at)
-    candidates: dict[tuple[str, str, str, int], GraphCandidate] = {}
-    aggregate: ExpansionPage | None = None
+    candidates: dict[tuple[str, str, str], GraphCandidate] = {}
+    shared_visited: set[tuple[str, str]] = set()
+    edges_examined = 0
+    partial = False
+    reason = "complete"
     for seed_rank, note_id in enumerate(seeds[:SEARCH_SEEDS], start=1):
         endpoint = NoteEndpoint("note", note_id)
-        outcome = graph.expand_bounded(endpoint, query)
+        outcome = graph.expand_bounded(
+            endpoint,
+            query,
+            visited=shared_visited,
+            edges_examined=edges_examined,
+        )
         if not isinstance(outcome, Ok):
-            return (), aggregate
+            return (), None
         page = outcome.value
-        if aggregate is None:
-            aggregate = page
-        elif page.partial:
-            aggregate = ExpansionPage(
-                aggregate.nodes,
-                aggregate.edges_examined + page.edges_examined,
-                True,
-                page.reason,
-            )
-        else:
-            aggregate = ExpansionPage(
-                (*aggregate.nodes, *page.nodes),
-                aggregate.edges_examined + page.edges_examined,
-                aggregate.partial,
-                aggregate.reason,
-            )
+        edges_examined += page.edges_examined
+        if page.partial:
+            partial = True
+            reason = page.reason
         for item in page.nodes:
             if item.depth == 0 or item.relation_id is None or isinstance(item.endpoint, ClaimEndpoint):
                 continue
@@ -150,18 +146,21 @@ def expand_for_search(
                 item.endpoint.id,
                 relation.evidence_ids,
             )
-            key = (relation.id.value, item.endpoint.id.value, f"{span.start_byte}:{span.end_byte}", seed_rank)
-            candidates[key] = GraphCandidate(
-                note_id=item.endpoint.id,
-                node_id=node_id,
-                span=span,
-                relation_id=relation.id,
-                kind=relation.kind,
-                direction=item.direction or "forward",
-                hop=item.depth,
-                seed_rank=seed_rank,
-                evidence_id=evidence_id,
-                annotated=relation.kind in ANNOTATED_GRAPH_KINDS,
+            key = (relation.id.value, item.endpoint.id.value, f"{span.start_byte}:{span.end_byte}")
+            candidates.setdefault(
+                key,
+                GraphCandidate(
+                    note_id=item.endpoint.id,
+                    node_id=node_id,
+                    span=span,
+                    relation_id=relation.id,
+                    kind=relation.kind,
+                    direction=item.direction or "forward",
+                    hop=item.depth,
+                    seed_rank=seed_rank,
+                    evidence_id=evidence_id,
+                    annotated=relation.kind in ANNOTATED_GRAPH_KINDS,
+                ),
             )
     ordered = tuple(
         sorted(
@@ -174,7 +173,9 @@ def expand_for_search(
             ),
         )
     )
-    return ordered, aggregate
+    if partial:
+        return ordered, ExpansionPage((), edges_examined, True, reason)
+    return ordered, ExpansionPage((), edges_examined, False, "complete")
 
 
 def bounded_path(

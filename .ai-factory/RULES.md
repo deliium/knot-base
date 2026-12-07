@@ -5,7 +5,7 @@
 ## Rules
 
 - Target Linux first: Python 3.12+, XDG config/cache/data/state paths, UTF-8, pathlib and no platform-specific GUI requirement.
-- Adopt only OSI-approved dependencies with reviewed SPDX evidence, exact hashes and a complete transitive closure.
+- Adopt only OSI-approved or independently verified public-domain dependencies with reviewed SPDX evidence, exact hashes and a complete transitive closure.
 - Never add proprietary SDKs, hosted databases, mandatory SaaS, closed binaries or unqualified model downloads.
 - Update the lock, licensing ledger and SBOM evidence before adopting or upgrading any dependency or tool.
 - Work only on the existing `main` branch; never create branches, worktrees, pull requests or automatic pushes.
@@ -26,7 +26,7 @@
 - Keep logs structured and redacted on stderr; never log prompts, source bytes, secrets, absolute user paths, diffs or tracebacks.
 - Keep `domain` stdlib-only; `ports` may import `domain`; `application` may import `domain` and `ports`; concrete adapters import inward only.
 - Keep `bootstrap.py` as the sole composition root with separate read/analysis, review and apply capability bundles.
-- Do not adopt SQLite/FTS5 until the public-domain/OSI policy conflict is resolved; `doctor` must report it as `NOT_ADOPTED`.
+- Official SQLite/FTS5 is admitted as verified public-domain software by ADR 0009; other candidates remain individually gated. `doctor` probes FTS5 in memory and reports `ok` or `failed/UNAVAILABLE`.
 - Keep v1 as a safe CLI; do not add a web app, separate visual editor or Obsidian plugin before v2.
 - Use synthetic fixtures only; never commit a private corpus, credentials or personal vault content.
 - Keep property tests deterministic with the registered Hypothesis profile and no persistent example database.

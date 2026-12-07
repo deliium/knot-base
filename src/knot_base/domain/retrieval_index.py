@@ -249,6 +249,7 @@ class SearchResponse:
     effective_level: RetrievalLevel
     result: RetrievalResult
     hits: tuple[SearchHit, ...] = ()
+    exploratory: tuple[RetrievalCandidate, ...] = ()
     context: ContextSelection | None = None
     feeds: tuple[str, ...] = ()
     partial: bool = False

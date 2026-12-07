@@ -209,9 +209,9 @@ edge(id, src_kind, src_id, dst_kind, dst_id,
 edge_evidence(edge_id, evidence_id, ordinal)    key (edge_id, evidence_id)
 ```
 
-This plan does not ship a SQL schema, import or connection. SQLite/FTS5 remains
-`NOT_ADOPTED` under the current dependency policy. v1-06 owns durable index lifecycle if
-that policy is resolved.
+This milestone ships no SQL schema, import or connection. SQLite/FTS5 admission is recorded
+in ADR 0009; v1-04 owns the retrieval index lifecycle, and any derived index remains
+rebuildable.
 
 ## Non-goals
 

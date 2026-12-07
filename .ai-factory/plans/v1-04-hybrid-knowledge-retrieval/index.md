@@ -5,7 +5,7 @@ Mode: ultra
 Plan ID / canonical description slug: `v1-04-hybrid-knowledge-retrieval`  
 Branch: `main` (existing)  
 Created: 2026-12-07  
-Status: **implemented locally — B1–B3 owner decisions recorded; dense/QMD/PageIndex and release gates NOT TESTED**
+Status: **implemented locally — B1–B3 owner decisions recorded; strict-verification remediation applied; dense/QMD/PageIndex and release gates NOT TESTED**
 
 ## Original Request
 
@@ -280,3 +280,31 @@ After clearance and implementation, `bash ci/check-v1-04.sh` clones fixtures int
   morphology; exact tokens win over stem matches.
 - Roadmap linkage remains informational: the current roadmap's `v1-04` milestone is
   "Compiler and proposals" and is **not** marked complete by this bundle.
+
+## Verification Remediation (2026-12-08)
+
+Addressed the strict `/aif-verify` findings without creating a branch, worktree, push or PR:
+
+- `--origin` now restricts results to resolved outgoing wikilink targets; an unknown origin
+  returns `INVALID_ARGUMENT` instead of silently returning unfiltered hits.
+- Graph expansion shares one visited/edge budget across its seeds and merges `both`
+  adjacency lazily; a dedicated test asserts the shared budget and `docs/retrieval.md` matches.
+- Context assembly rejects boolean/negative/non-integer tokenizer results with `UNAVAILABLE`
+  and never partially renders opaque table/code/formula/image blocks.
+- Explicit rebuild clears stale `-journal`/`-wal` sidecars after replacing the live store;
+  readers still refuse to recover a hot journal themselves.
+- Benchmark output now reports index storage, peak RSS, generative/local model calls,
+  duplicate hits and graph/dense active feeds; added symbol and graph-expansion judgments.
+- Added snapshot drift/asset/incomplete-coverage/exact-copy tests; index rename/delete/
+  asset/journal/lock/rollback/rebuild-parity tests; context-builder unit tests; fusion
+  determinism, origin, shared-budget and active-feed tests.
+- Reconciled `RULES.md`, `.ai-factory/ARCHITECTURE.md` and ADR 0008 with ADR 0009.
+- Local gates: **649 passed, 2 qualification-only skips**; Ruff lint/format clean; strict
+  mypy clean (75 source files); `ci/check-v1-02.sh`, `ci/check-v1-03.sh` and
+  `ci/check-v1-04.sh` pass.
+- Re-measured benchmark (13 cases, 1 warmup + 5 repetitions): lexical Recall@1 0.773 /
+  MRR@10 0.864; L1 0.773 / 0.836; L1+graph 0.773 / 0.836 with Recall@10 0.909; false-evidence
+  0.0; index 118,784 bytes; peak RSS about 30 MiB; zero model calls. The small graph gain is
+  corpus-specific and not a general benefit claim.
+- `NOT TESTED` remains: real local embedding inference/weights, QMD and PageIndex spikes,
+  operator wheelhouse and network-isolated `ci/check-linux.sh` release gates.

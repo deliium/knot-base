@@ -35,6 +35,18 @@ MAX_FOCAL = 10
 MAX_ANCESTORS = 3
 MAX_RENDERED_BYTES = 256 * 1024
 MAX_PROPOSALS = 80
+_OPAQUE_BLOCKS = frozenset({"table", "code", "formula", "image", "diagram", "attachment"})
+
+
+class _CounterFailure(Exception):
+    """A configured tokenizer returned an unusable count."""
+
+
+def _measure(budget: ContextBudget, text: str) -> tuple[int, int, int]:
+    tokens = budget.tokenizer.count(text)
+    if type(tokens) is not int or tokens < 0:
+        raise _CounterFailure
+    return tokens, len(text.encode("utf-8")), len(text)
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,7 +194,7 @@ def _trim_lines(text: str, budget: ContextBudget, prefix: str, available_bytes: 
         candidate = "".join([*kept, line])
         if not candidate.strip():
             continue
-        if budget.measure(prefix + candidate)[0] > budget.available_tokens:
+        if _measure(budget, prefix + candidate)[0] > budget.available_tokens:
             break
         if len((prefix + candidate).encode("utf-8")) > available_bytes:
             break
@@ -209,6 +221,12 @@ class BudgetedContextBuilder:
     def build_checked(self, request: ContextRequest, view: RetrievalSnapshot) -> Result[ContextSelection]:
         if request.at != view.revision:
             return err("STALE_REVISION")
+        try:
+            return self._assemble(request, view)
+        except _CounterFailure:
+            return err("UNAVAILABLE")
+
+    def _assemble(self, request: ContextRequest, view: RetrievalSnapshot) -> Result[ContextSelection]:
         budget = request.budget
         if len(request.candidates) > MAX_PROPOSALS:
             return err("INVALID_ARGUMENT")
@@ -218,7 +236,7 @@ class BudgetedContextBuilder:
         accepted: list[tuple[NoteId, SourceSpan]] = []
 
         def measure(prospective: list[str]) -> tuple[int, int, int]:
-            return budget.measure("\n\n".join(prospective))
+            return _measure(budget, "\n\n".join(prospective))
 
         def fits(prospective: list[str]) -> bool:
             tokens, byte_count, character_count = measure(prospective)
@@ -290,6 +308,8 @@ class BudgetedContextBuilder:
                 proposal = [text]
                 heading_parts = []
             if not fits(proposal):
+                if node.block_kind in _OPAQUE_BLOCKS:
+                    continue
                 prefix = "\n\n".join(parts) + ("\n\n" if parts else "")
                 trimmed = _trim_lines(text, budget, prefix, budget.max_bytes)
                 if trimmed is None:

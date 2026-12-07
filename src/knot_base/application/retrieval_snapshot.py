@@ -16,6 +16,7 @@ from knot_base.application.knowledge_snapshot import KnowledgeSnapshot
 from knot_base.domain.frontmatter import parse_frontmatter
 from knot_base.domain.identity import ContentHash, NoteId, Revision, VaultRelativePath
 from knot_base.domain.knowledge import EvidenceId, Note
+from knot_base.domain.links import resolve_links
 from knot_base.domain.markdown import LineIndex
 from knot_base.domain.provenance import (
     Evidence,
@@ -83,9 +84,18 @@ class RetrievalSnapshot:
     note_bytes: tuple[tuple[NoteId, bytes], ...] = ()
     trees: tuple[DocumentTree, ...] = ()
     source_bytes: tuple[tuple[str, bytes], ...] = ()
+    outbound_links: tuple[tuple[NoteId, tuple[NoteId, ...]], ...] = ()
 
     def note(self, note_id: NoteId) -> Note | None:
         return self.knowledge.note(note_id)
+
+    def linked_notes(self, origin: NoteId) -> frozenset[NoteId]:
+        """Return note targets of resolved outgoing wikilinks from ``origin``."""
+
+        for note_id, targets in self.outbound_links:
+            if note_id == origin:
+                return frozenset(targets)
+        return frozenset()
 
     def meta(self, note_id: NoteId) -> NoteMeta | None:
         return next((item for item in self.notes if item.note_id == note_id), None)
@@ -248,6 +258,27 @@ def _evidence_checks(knowledge: KnowledgeSnapshot) -> tuple[tuple[EvidenceId, Ev
 
 def _source_pairs(knowledge: KnowledgeSnapshot) -> tuple[tuple[str, bytes], ...]:
     return knowledge.source_bytes
+
+
+def _outbound_links(knowledge: KnowledgeSnapshot) -> tuple[tuple[NoteId, tuple[NoteId, ...]], ...]:
+    """Project resolved wikilink targets per source note without touching the vault."""
+
+    context = knowledge.link_context
+    if context is None:
+        return ()
+    path_to_note = {path.value: note_id for path, note_id in knowledge.identity_by_path}
+    targets: dict[NoteId, set[NoteId]] = {}
+    for link in resolve_links(context, knowledge.identity_by_path).resolved:
+        if link.target_kind != "note" or link.target_note_id is None:
+            continue
+        source = path_to_note.get(link.source_path.value)
+        if source is None or source == link.target_note_id:
+            continue
+        targets.setdefault(source, set()).add(link.target_note_id)
+    ordered: list[tuple[NoteId, tuple[NoteId, ...]]] = []
+    for source in sorted(targets):
+        ordered.append((source, tuple(sorted(targets[source]))))
+    return tuple(ordered)
 
 
 def _span_bytes(raw: bytes | None, start: int, end: int) -> bytes | None:
@@ -469,6 +500,7 @@ def build_retrieval_snapshot(knowledge: KnowledgeSnapshot) -> Result[RetrievalSn
             note_bytes=knowledge.note_bytes,
             trees=knowledge.trees,
             source_bytes=_source_pairs(knowledge),
+            outbound_links=_outbound_links(knowledge),
         )
     )
 

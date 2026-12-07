@@ -28,6 +28,22 @@
       "relevant": ["20000000-0000-4000-8000-000000000002"]
     },
     {
+      "id": "kv-symbol",
+      "vault": "knowledge-vault",
+      "query": "sample.value",
+      "relevant": ["20000000-0000-4000-8000-000000000003"]
+    },
+    {
+      "id": "kv-graph-expansion",
+      "vault": "knowledge-vault",
+      "query": "Measurement overview",
+      "relevant": [
+        "20000000-0000-4000-8000-000000000001",
+        "20000000-0000-4000-8000-000000000003"
+      ],
+      "supportive_context": ["Measurement overview"]
+    },
+    {
       "id": "kv-no-evidence",
       "vault": "knowledge-vault",
       "query": "zzzz-no-such-token",

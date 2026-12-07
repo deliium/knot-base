@@ -1398,6 +1398,20 @@ def _search_payload(view: RetrievalSnapshot, response: object) -> dict[str, obje
             }
             for hit in response.hits
         ],
+        "exploratory": [
+            {
+                "rank": candidate.rank,
+                "note_id": candidate.note_id.value,
+                "note_hash": candidate.note_content_hash.value,
+                "node_id": str(candidate.node_id),
+                "start_byte": candidate.span.start_byte,
+                "end_byte": candidate.span.end_byte,
+                "score": candidate.score,
+                "method": candidate.path,
+                "origin": candidate.origin,
+            }
+            for candidate in response.exploratory
+        ],
         "context": None,
     }
     selection = response.context

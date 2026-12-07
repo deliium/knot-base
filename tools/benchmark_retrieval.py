@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import resource
 import statistics
 import sys
 import tempfile
@@ -134,9 +135,12 @@ def run_strategy(
     judgments: list[frozenset[str]] = []
     durations: list[float] = []
     context_tokens: list[int] = []
+    context_segments: list[int] = []
+    duplicate_hits = 0
     context_matches = 0
     context_cases = 0
     active_feeds: set[str] = set()
+    storage_bytes = 0
     for case in cases:
         view = views[case.vault]
         graph = InMemoryKnowledgeGraph(
@@ -164,12 +168,19 @@ def run_strategy(
         rankings.append(tuple(hit.candidate.note_id.value for hit in state.hits))
         judgments.append(case.relevant)
         active_feeds.update(state.feeds)
+        identities = [
+            (hit.candidate.note_id.value, hit.candidate.span.start_byte, hit.candidate.span.end_byte)
+            for hit in state.hits
+        ]
+        duplicate_hits += len(identities) - len(set(identities))
         if state.context is not None:
             context_tokens.append(state.context.bundle.used_tokens)
+            context_segments.append(len(state.context.records))
             if case.supportive_context:
                 context_cases += 1
                 if all(label in state.context.rendered for label in case.supportive_context):
                     context_matches += 1
+        storage_bytes = max(storage_bytes, indexes[case.vault].index_path.stat().st_size)
     report = summarize(tuple(rankings), tuple(judgments))
     ordered = sorted(durations)
     p95 = ordered[min(len(ordered) - 1, round(0.95 * (len(ordered) - 1)))]
@@ -184,6 +195,12 @@ def run_strategy(
         "context_cases": context_cases,
         "context_support_hits": context_matches,
         "context_tokens_mean": (sum(context_tokens) / len(context_tokens)) if context_tokens else 0,
+        "context_segments_mean": (sum(context_segments) / len(context_segments)) if context_segments else 0,
+        "duplicate_hits": duplicate_hits,
+        "storage_bytes": storage_bytes,
+        "rss_kb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+        "generative_calls": 0,
+        "local_embedding_calls": 0,
         "latency_ms": {
             "samples": len(durations),
             "median": statistics.median(durations),

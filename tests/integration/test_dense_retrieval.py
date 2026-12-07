@@ -81,3 +81,5 @@ def test_dense_only_suggestions_stay_exploratory(tmp_path: Path) -> None:
     assert isinstance(response, Ok)
     assert "DENSE_EXPLORATORY_ONLY" in response.value.diagnostics
     assert all(hit.candidate.note_id != target.note_id for hit in response.value.hits)
+    assert [candidate.note_id for candidate in response.value.exploratory] == [target.note_id]
+    assert response.value.exploratory[0].path == "semantic"

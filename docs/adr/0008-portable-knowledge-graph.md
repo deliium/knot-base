@@ -43,8 +43,8 @@ Obsidian and does not require a graph database.
 - **Legacy is read-only.** v1 records are decoded by directory/shape into views with a
   migration preview and retained originals. They cannot acquire verification.
 - **No SQL requirement.** A storage-neutral node/edge/edge-evidence row contract is
-  documented for future qualified storage. SQLite/FTS5 stays `NOT_ADOPTED`; v1-06 owns
-  any durable index lifecycle.
+  documented for future qualified storage. SQLite/FTS5 was later admitted by ADR 0009;
+  v1-04 owns the retrieval index lifecycle.
 
 ## Consequences
 

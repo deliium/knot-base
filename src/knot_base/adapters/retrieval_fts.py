@@ -582,6 +582,18 @@ class FtsRetrievalIndex:
         finally:
             os.close(descriptor)
         temporary.replace(self._index_path)
+        for suffix in ("-journal", "-wal"):
+            sidecar = self._index_path.with_name(self._index_path.name + suffix)
+            try:
+                metadata = os.lstat(sidecar)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return err("IO_FAILURE")
+            if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+                return err("UNSAFE_PATH")
+            with contextlib.suppress(OSError):
+                sidecar.unlink()
         directory = os.open(self._root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         try:
             os.fsync(directory)

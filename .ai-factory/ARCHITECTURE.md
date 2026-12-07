@@ -86,8 +86,8 @@ validates a coherent read model; `adapters/knowledge_reader.py` pins one vault r
 `adapters/knowledge_graph.py` is a read-only in-memory BFS graph with bounded expansion.
 `application/knowledge_queries.py` resolves entities, inspects inert candidates and
 re-reads explicit excerpts. `kb knowledge ...` composes only read capabilities and never
-receives a writer, review gateway or network provider. SQLite/FTS5 remains `NOT_ADOPTED`;
-v1-06 owns any durable index lifecycle. See `docs/knowledge-model.md` and
+receives a writer, review gateway or network provider. SQLite/FTS5 admission is recorded
+in ADR 0009; v1-04 owns the retrieval index lifecycle. See `docs/knowledge-model.md` and
 `docs/adr/0008-portable-knowledge-graph.md`.
 
 ## v1-04 hybrid retrieval

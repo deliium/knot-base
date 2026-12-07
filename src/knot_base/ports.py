@@ -143,7 +143,14 @@ class TypedKnowledgeGraph(Protocol):
 class BoundedKnowledgeGraph(TypedKnowledgeGraph, Protocol):
     """Typed graph that reports truncation for bounded expansion."""
 
-    def expand_bounded(self, endpoint: Endpoint, query: GraphQuery) -> Result[ExpansionPage]: ...
+    def expand_bounded(
+        self,
+        endpoint: Endpoint,
+        query: GraphQuery,
+        *,
+        visited: set[tuple[str, str]] | None = None,
+        edges_examined: int = 0,
+    ) -> Result[ExpansionPage]: ...
 
 
 class StructuralIndex(Protocol):

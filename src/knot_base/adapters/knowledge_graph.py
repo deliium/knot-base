@@ -7,7 +7,10 @@ by explicit node/edge/depth caps and returns only edges that exist in the snapsh
 
 from __future__ import annotations
 
+import heapq
+import itertools
 from collections import deque
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from knot_base.domain.identity import Revision
@@ -129,14 +132,31 @@ class InMemoryKnowledgeGraph:
             return False
         return self._endpoint_ok(step.origin, query) and self._endpoint_ok(step.target, query)
 
-    def _adjacency(self, endpoint: Endpoint, query: GraphQuery) -> tuple[_Step, ...]:
+    def _adjacency(self, endpoint: Endpoint, query: GraphQuery) -> Iterator[_Step]:
         key = _key(endpoint)
         if query.direction == "out":
-            return self._out.get(key, ())
+            return iter(self._out.get(key, ()))
         if query.direction == "in":
-            return self._in.get(key, ())
-        merged = {(_step_key(item)): item for item in (*self._out.get(key, ()), *self._in.get(key, ()))}
-        return tuple(sorted(merged.values(), key=_sort_key))
+            return iter(self._in.get(key, ()))
+
+        def merged() -> Iterator[_Step]:
+            last: tuple[str, str, str, str, str] | None = None
+            for step in heapq.merge(self._out.get(key, ()), self._in.get(key, ()), key=_sort_key):
+                marker = _step_key(step)
+                if marker == last:
+                    continue
+                last = marker
+                yield step
+
+        return merged()
+
+    def _bounded_adjacency(self, endpoint: Endpoint, query: GraphQuery) -> tuple[tuple[_Step, ...], bool]:
+        """Materialise at most ``max_degree`` steps without reading an entire hub."""
+
+        if query.max_degree is None:
+            return tuple(self._adjacency(endpoint, query)), False
+        window = list(itertools.islice(self._adjacency(endpoint, query), query.max_degree + 1))
+        return tuple(window[: query.max_degree]), len(window) > query.max_degree
 
     def _checked(self, query: GraphQuery) -> bool:
         return query.at == self._revision
@@ -240,43 +260,61 @@ class InMemoryKnowledgeGraph:
             return ok(PathResult("incomplete_snapshot", (), scanned, len(visited), partial=True))
         return ok(PathResult("no_path", (), scanned, len(visited)))
 
-    def expand_bounded(self, endpoint: Endpoint, query: GraphQuery) -> Result[ExpansionPage]:
-        """Bounded BFS that exposes truncation instead of a silent prefix."""
+    def expand_bounded(
+        self,
+        endpoint: Endpoint,
+        query: GraphQuery,
+        *,
+        visited: set[_Key] | None = None,
+        edges_examined: int = 0,
+    ) -> Result[ExpansionPage]:
+        """Bounded BFS that exposes truncation instead of a silent prefix.
+
+        ``visited`` and ``edges_examined`` let a caller share one node/edge budget across
+        several seed roots. The returned page reports only the edges scanned by this call.
+        """
 
         if not self._checked(query):
             return err("STALE_REVISION")
+        if type(edges_examined) is not int or edges_examined < 0:
+            return err("INVALID_ARGUMENT")
+        shared = visited if visited is not None else set()
+        start_edges = edges_examined
+        seed_key = _key(endpoint)
+        if seed_key not in shared:
+            if len(shared) >= query.max_nodes:
+                return ok(ExpansionPage((), 0, True, "node_budget"))
+            shared.add(seed_key)
         if query.max_depth == 0:
             return ok(ExpansionPage((ExpandedNode(endpoint, 0),), 0, False, "complete"))
-        visited: set[_Key] = {_key(endpoint)}
         nodes: list[ExpandedNode] = [ExpandedNode(endpoint, 0)]
         queue: deque[tuple[Endpoint, int]] = deque([(endpoint, 0)])
-        scanned = 0
+        scanned = edges_examined
         partial = False
         while queue:
             current, depth = queue.popleft()
             if depth >= query.max_depth:
                 continue
-            adjacency = self._adjacency(current, query)
-            if query.max_degree is not None and len(adjacency) > query.max_degree:
-                adjacency = adjacency[: query.max_degree]
+            adjacency, truncated = self._bounded_adjacency(current, query)
+            if truncated:
                 partial = True
             for step in adjacency:
                 if scanned >= query.max_edges:
-                    return ok(ExpansionPage(tuple(nodes), scanned, True, "edge_budget"))
+                    return ok(ExpansionPage(tuple(nodes), scanned - start_edges, True, "edge_budget"))
                 scanned += 1
                 if not self._eligible(step, query):
                     continue
                 target_key = _key(step.target)
-                if target_key in visited:
+                if target_key in shared:
                     continue
-                if len(visited) >= query.max_nodes:
-                    return ok(ExpansionPage(tuple(nodes), scanned, True, "node_budget"))
-                visited.add(target_key)
+                if len(shared) >= query.max_nodes:
+                    return ok(ExpansionPage(tuple(nodes), scanned - start_edges, True, "node_budget"))
+                shared.add(target_key)
                 nodes.append(ExpandedNode(step.target, depth + 1, step.relation.id, step.direction))
                 queue.append((step.target, depth + 1))
         if partial:
-            return ok(ExpansionPage(tuple(nodes), scanned, True, "degree_budget"))
-        return ok(ExpansionPage(tuple(nodes), scanned, False, "complete"))
+            return ok(ExpansionPage(tuple(nodes), scanned - start_edges, True, "degree_budget"))
+        return ok(ExpansionPage(tuple(nodes), scanned - start_edges, False, "complete"))
 
     def _reconstruct(self, predecessor: dict[_Key, tuple[Endpoint, _Step]], final: _Key) -> tuple[PathStep, ...]:
         steps: list[PathStep] = []

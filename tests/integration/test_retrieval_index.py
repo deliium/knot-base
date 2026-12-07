@@ -147,3 +147,184 @@ def test_filters_are_hard_constraints(tmp_path: Path) -> None:
     assert isinstance(by_note, Ok)
     assert by_note.value
     assert all(hit.row.note_id == overview.note_id for hit in by_note.value)
+
+
+def _copy_vault(tmp_path: Path) -> Path:
+    vault = tmp_path / "vault"
+    shutil.copytree(VAULT, vault)
+    return vault
+
+
+def _build(index: object, view: object, *, rebuild: bool = False) -> object:
+    from knot_base.adapters.retrieval_fts import FtsRetrievalIndex
+    from knot_base.application.retrieval_snapshot import RetrievalSnapshot
+
+    assert isinstance(index, FtsRetrievalIndex)
+    assert isinstance(view, RetrievalSnapshot)
+    return index.build(
+        revision=view.revision,
+        generation=view.generation,
+        units=view.units,
+        coverage=view.coverage,
+        tags_by_note={meta.note_id: meta.tags for meta in view.notes},
+        rebuild=rebuild,
+    )
+
+
+def test_rename_keeps_uuid_and_updates_path_postings(tmp_path: Path) -> None:
+    vault = _copy_vault(tmp_path)
+    view = knowledge_view(vault)
+    index = retrieval_index(tmp_path / "index", view)
+    original = vault / "Overview.md"
+    (vault / "Renamed.md").write_bytes(original.read_bytes())
+    original.unlink()
+    renamed = knowledge_view(vault)
+    rebuilt = _build(index, renamed)
+    assert isinstance(rebuilt, Ok), rebuilt
+    result = queries(renamed, index).search(
+        RetrievalRequest(query="Measurement overview", limit=5, at=renamed.revision),
+        SearchOptions(query="Measurement overview", limit=5),
+    )
+    assert isinstance(result, Ok), result
+    assert any(hit.citation.path.value == "Renamed.md" for hit in result.value.hits)
+
+
+def test_deleted_note_is_removed_from_the_index(tmp_path: Path) -> None:
+    vault = _copy_vault(tmp_path)
+    view = knowledge_view(vault)
+    index = retrieval_index(tmp_path / "index", view)
+    (vault / "Concept.md").unlink()
+    after = knowledge_view(vault)
+    built = _build(index, after)
+    assert isinstance(built, Ok), built
+    assert built.value.removed >= 1
+    result = index.search(after.generation, SearchOptions(query="measurement principle", limit=10))
+    assert isinstance(result, Ok)
+    assert all(hit.row.note_id.value != "20000000-0000-4000-8000-000000000002" for hit in result.value)
+
+
+def test_asset_change_advances_the_generation(tmp_path: Path) -> None:
+    vault = _copy_vault(tmp_path)
+    view = knowledge_view(vault)
+    asset = vault / "assets" / "specimen.png"
+    asset.write_bytes(asset.read_bytes() + b"changed")
+    after = knowledge_view(vault)
+    assert after.revision != view.revision
+    assert after.generation != view.generation
+
+
+def test_search_does_not_recover_a_stale_journal(tmp_path: Path) -> None:
+    view = knowledge_view(VAULT)
+    index = retrieval_index(tmp_path, view)
+    journal = index.index_path.with_name(index.index_path.name + "-journal")
+    journal.write_bytes(b"stale")
+    blocked = index.search(view.generation, SearchOptions(query="atlas"))
+    assert isinstance(blocked, Err)
+    assert blocked.error.code == "RECOVERY_REQUIRED"
+    assert journal.exists()
+    rebuilt = _build(index, view, rebuild=True)
+    assert isinstance(rebuilt, Ok), rebuilt
+    assert not journal.exists()
+    recovered = index.search(view.generation, SearchOptions(query="atlas"))
+    assert isinstance(recovered, Ok)
+
+
+def test_build_waits_then_reports_busy_when_a_writer_holds_the_lock(tmp_path: Path) -> None:
+    import fcntl
+    import os
+
+    view = knowledge_view(VAULT)
+    index = retrieval_index(tmp_path, view)
+    descriptor = os.open(str(index.lock_path), os.O_RDWR)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        blocked = _build(index, view, rebuild=True)
+    finally:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
+    assert isinstance(blocked, Err)
+    assert blocked.error.code == "BUSY"
+
+
+def test_rebuild_is_blocked_while_a_reader_holds_a_shared_lock(tmp_path: Path) -> None:
+    import fcntl
+    import os
+
+    view = knowledge_view(VAULT)
+    index = retrieval_index(tmp_path, view)
+    descriptor = os.open(str(index.lock_path), os.O_RDONLY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_SH)
+        blocked = _build(index, view, rebuild=True)
+    finally:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
+    assert isinstance(blocked, Err)
+    assert blocked.error.code == "BUSY"
+
+
+def test_fault_before_replace_keeps_the_previous_generation(tmp_path: Path, monkeypatch: object) -> None:
+    view = knowledge_view(VAULT)
+    index = retrieval_index(tmp_path, view)
+    original = Path.replace
+
+    def fail_replace(self: Path, target: str | Path) -> Path:
+        if str(target).endswith("index.sqlite3"):
+            raise OSError("simulated fault")
+        return original(self, target)
+
+    monkeypatch.setattr(Path, "replace", fail_replace)  # type: ignore[attr-defined]
+    failed = _build(index, view, rebuild=True)
+    monkeypatch.setattr(Path, "replace", original)  # type: ignore[attr-defined]
+    assert isinstance(failed, Err)
+    assert failed.error.code == "IO_FAILURE"
+    assert index.generation() == Ok(view.generation)
+    assert isinstance(index.search(view.generation, SearchOptions(query="atlas")), Ok)
+
+
+def test_sql_failure_mid_update_rolls_back(tmp_path: Path, monkeypatch: object) -> None:
+    import sqlite3
+
+    from knot_base.adapters import retrieval_fts
+
+    vault = _copy_vault(tmp_path)
+    view = knowledge_view(vault)
+    index = retrieval_index(tmp_path / "index", view)
+    overview = vault / "Overview.md"
+    overview.write_bytes(overview.read_bytes() + b"\nExtra sentence.\n")
+    after = knowledge_view(vault)
+
+    def fail(*args: object, **kwargs: object) -> int:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(retrieval_fts, "_bind_unit", fail)  # type: ignore[attr-defined]
+    failed = _build(index, after)
+    monkeypatch.undo()  # type: ignore[attr-defined]
+    assert isinstance(failed, Err)
+    assert failed.error.code == "RECOVERY_REQUIRED"
+    assert index.generation() == Ok(view.generation)
+    recovered = _build(index, after)
+    assert isinstance(recovered, Ok), recovered
+
+
+def test_incremental_and_full_rebuild_return_the_same_citations(tmp_path: Path) -> None:
+    view = knowledge_view(VAULT)
+    index = retrieval_index(tmp_path, view)
+
+    def citations() -> list[object]:
+        result = index.search(view.generation, SearchOptions(query="Measurement overview", limit=10))
+        assert isinstance(result, Ok)
+        return [
+            (hit.row.note_id, hit.row.span.start_byte, hit.row.span.end_byte, hit.feed, hit.rank)
+            for hit in result.value
+        ]
+
+    before = citations()
+    incremental = _build(index, view)
+    assert isinstance(incremental, Ok), incremental
+    assert incremental.value.rebuilt is False
+    assert citations() == before
+    rebuilt = _build(index, view, rebuild=True)
+    assert isinstance(rebuilt, Ok), rebuilt
+    assert rebuilt.value.rebuilt is True
+    assert citations() == before

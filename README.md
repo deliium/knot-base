@@ -30,7 +30,7 @@ kb knowledge export --vault ABSOLUTE_PATH
 kb knowledge check-import --vault ABSOLUTE_PATH [--json] < envelope.json
 kb index build --vault ABSOLUTE_PATH [--rebuild] [--dense off|local] [--json]
 kb search QUERY --vault ABSOLUTE_PATH [--level l0|l1|l2|l3] [--limit N] [--graph]
-          [--note UUID] [--path REL] [--tag TAG] [--context-tokens N] [--json]
+          [--note UUID] [--path REL] [--tag TAG] [--origin UUID] [--context-tokens N] [--json]
 kb graph path --from ENDPOINT --to ENDPOINT --vault ABSOLUTE_PATH [--max-hops N] [--json]
 ```
 
