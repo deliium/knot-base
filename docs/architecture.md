@@ -173,6 +173,24 @@ cross-note graph and provenance, `v1-04` HHKR retrieval/context implementation, 
 compiler, `v1-06` write safety, `v1-07` evaluation and optional providers, `v1-08`
 sync/release. See `docs/adr/0006-hierarchical-retrieval-contracts.md`.
 
+## Canonical knowledge graph and provenance
+
+v1-03 adds a canonical note/claim/relation model with separate UUIDv4 namespaces,
+hash-bound source/note evidence, review decisions and temporal context. Portable
+schema-v2 JSON lives under `.knowledge/`; notes, aliases and ordered knowledge trails
+remain ordinary Markdown. Confirmed adjacency contains only accepted relations with valid
+evidence and matching decision bindings. Unreviewed/inferred records are candidates;
+rejected, stale or conflicted records are history or quarantine.
+
+`KnowledgeReadSession` pins one vault root descriptor for two observations, payload reads
+and explicit excerpts. `load_knowledge_snapshot` validates identity, evidence, decisions,
+trails, links, supersession and temporal overlaps, then releases the read model.
+`InMemoryKnowledgeGraph` is a bounded, read-only BFS graph with `found`, `no_path`,
+`budget_exhausted` and `incomplete_snapshot` outcomes. It has no filesystem, network or
+write capability and no SQLite dependency. The storage-neutral node/edge row contract is
+documented for a future qualified index owned by v1-06. See `docs/knowledge-model.md`
+and `docs/adr/0008-portable-knowledge-graph.md`.
+
 ## Architectural decisions
 
 See `docs/adr/` for the records:
@@ -185,6 +203,10 @@ See `docs/adr/` for the records:
 - `0006-hierarchical-retrieval-contracts.md` — note versus structural identity,
   document hierarchy, derived indexes, grounded retrieval, context budgets and
   adaptive escalation.
+- `0007-vault-inventory-and-markdown-ir.md` — loss-aware Markdown IR, derived trees,
+  identity drafts and read-only ingestion.
+- `0008-portable-knowledge-graph.md` — portable typed records, hash-bound evidence,
+  bounded in-memory graph and provenance trust boundaries.
 
 ## Foundation limits
 

@@ -1,0 +1,35 @@
+{
+  "record": {
+    "anchor": {
+      "binding": "current",
+      "kind": "note",
+      "node_id": "5ecc0a82cf3e9bb4e240f9b6dc6b39a90268faefa358e25a41ddb92308a2f854",
+      "note_id": "20000000-0000-4000-8000-000000000001",
+      "parser_version": "obsidian-md-v1",
+      "snapshot_hash": "5597b73bb738b91bdcfa090a5b6e21ed2dc234d0f0edc7f7a5ce05827eeb8bd4",
+      "span": {
+        "end_byte": 235,
+        "end_column": 0,
+        "end_line": 13,
+        "start_byte": 160,
+        "start_column": 0,
+        "start_line": 11
+      },
+      "tree_schema_version": 1
+    },
+    "attachments": [],
+    "attribution": "Fixture reviewer",
+    "confidence": null,
+    "excerpt_hash": "6398685f06eec97bc63b36526d043ce776ad6ab4b26dff75259fbd4d15a6f6c1",
+    "id": "30000000-0000-4000-8000-000000000001",
+    "temporal": {
+      "observed_at": "2026-12-07T00:00:00Z",
+      "software": null,
+      "valid_from": null,
+      "valid_until": null,
+      "version": null
+    }
+  },
+  "record_type": "evidence",
+  "schema_version": 2
+}

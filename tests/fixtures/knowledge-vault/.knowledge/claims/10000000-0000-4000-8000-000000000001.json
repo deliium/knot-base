@@ -1,0 +1,25 @@
+{
+  "record": {
+    "epistemic_status": "asserted",
+    "evidence_ids": [
+      "30000000-0000-4000-8000-000000000001"
+    ],
+    "id": "10000000-0000-4000-8000-000000000001",
+    "note_id": "20000000-0000-4000-8000-000000000002",
+    "origin": "source_assertion",
+    "publication": {
+      "decision_id": "50000000-0000-4000-8000-000000000003",
+      "state": "accepted"
+    },
+    "statement": "At 20 C the reading is 10 units.",
+    "temporal": {
+      "observed_at": "2026-12-07T00:00:00Z",
+      "software": "knot-base",
+      "valid_from": "2026-01-01T00:00:00Z",
+      "valid_until": "2027-01-01T00:00:00Z",
+      "version": "0.1.0"
+    }
+  },
+  "record_type": "claim",
+  "schema_version": 2
+}

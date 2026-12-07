@@ -37,6 +37,7 @@ SAFE_OPERATIONS = frozenset(
         "vault_structure",
         "vault_ids",
         "source_import",
+        "knowledge",
         "none",
     }
 )

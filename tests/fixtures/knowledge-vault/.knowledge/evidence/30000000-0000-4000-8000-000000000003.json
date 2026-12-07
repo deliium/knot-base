@@ -1,0 +1,28 @@
+{
+  "record": {
+    "anchor": {
+      "byte_span": {
+        "end": 8,
+        "start": 0
+      },
+      "kind": "source",
+      "section_label": "Specimen source",
+      "snapshot_hash": "80af778833c439e79a6d977be71d9cf1278eb0843dcc28d7832c9762ef1700f7",
+      "source_id": "src-80af778833c439e79a6d977be71d9cf1278eb0843dcc28d7832c9762ef1700f7-txt"
+    },
+    "attachments": [],
+    "attribution": "Fixture owner",
+    "confidence": null,
+    "excerpt_hash": "f02bd0fcea9c166e2f5f1db9de0da925393f8ab835ded630e5d99eda4f181213",
+    "id": "30000000-0000-4000-8000-000000000003",
+    "temporal": {
+      "observed_at": "2026-12-07T00:00:00Z",
+      "software": null,
+      "valid_from": null,
+      "valid_until": null,
+      "version": null
+    }
+  },
+  "record_type": "evidence",
+  "schema_version": 2
+}

@@ -14,8 +14,11 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from knot_base.adapters.knowledge_graph import InMemoryKnowledgeGraph
 from knot_base.application.identity_plan import build_identity_plan, publish_identity_drafts
 from knot_base.application.inventory import scan_inventory
+from knot_base.application.knowledge_queries import inspect_evidence, resolve_entity, review_candidates
+from knot_base.application.knowledge_snapshot import KnowledgeSnapshot, RecordInput, load_knowledge_snapshot
 from knot_base.application.links_report import build_links_report
 from knot_base.application.maintenance import prune_structural_cache
 from knot_base.application.source_import import import_source as run_import
@@ -27,6 +30,7 @@ from knot_base.bootstrap import (
     compose_git_probe,
     compose_importers,
     compose_inventory_provider,
+    compose_knowledge_reader,
     compose_note_reader,
     compose_parser,
     compose_source_store,
@@ -39,7 +43,19 @@ from knot_base.diagnostics import (
 )
 from knot_base.domain.diagnostics import Diagnostic
 from knot_base.domain.frontmatter import parse_frontmatter
-from knot_base.domain.identity import CacheKey, ContentHash, NoteId, VaultFingerprint, VaultRelativePath
+from knot_base.domain.identity import CacheKey, ContentHash, NoteId, Revision, VaultFingerprint, VaultRelativePath
+from knot_base.domain.knowledge import ClaimEndpoint, ClaimId, Endpoint, EvidenceId, NoteEndpoint, Relation
+from knot_base.domain.knowledge_codec import (
+    Interchange,
+    InterchangeRecord,
+    InterchangeSnapshot,
+    LegacyView,
+    RecordRefusal,
+    decode_interchange,
+    decode_record,
+    encode_interchange,
+)
+from knot_base.domain.knowledge_graph import GraphQuery
 from knot_base.domain.limits import MAX_MANIFEST_JSON_BYTES, MAX_NOTE_BYTES, MAX_SOURCE_BYTES
 from knot_base.domain.markdown import Frontmatter, MarkdownDocument
 from knot_base.domain.records import SourceRef
@@ -151,6 +167,52 @@ def build_parser() -> argparse.ArgumentParser:
     ids_parser.add_argument("--json", action="store_true")
     ids_parser.add_argument("--verbose", action="store_true")
     ids_parser.add_argument("--write-drafts", action="store_true")
+
+    knowledge = subparsers.add_parser("knowledge", help="read-only typed knowledge graph and provenance")
+    knowledge_sub = knowledge.add_subparsers(dest="knowledge_command", metavar="SUBCOMMAND")
+    path_parser = knowledge_sub.add_parser("path", help="explain a bounded confirmed path")
+    path_parser.add_argument("from_endpoint", metavar="FROM")
+    path_parser.add_argument("to_endpoint", metavar="TO")
+    neighbors_parser = knowledge_sub.add_parser("neighbors", help="list bounded confirmed neighbours")
+    neighbors_parser.add_argument("endpoint", metavar="ENDPOINT")
+    resolve_parser = knowledge_sub.add_parser("resolve", help="resolve a UUID, wikilink, title or alias")
+    resolve_parser.add_argument("query", metavar="QUERY")
+    resolve_parser.add_argument("--origin", default=None, metavar="NOTE_UUID")
+    candidates_parser = knowledge_sub.add_parser("candidates", help="inspect inert relation candidates")
+    candidates_parser.add_argument("endpoint", metavar="ENDPOINT")
+    candidates_parser.add_argument("--limit", type=int, default=20)
+    candidates_parser.add_argument("--proposal-stdin", action="store_true")
+    provenance_parser = knowledge_sub.add_parser("provenance", help="inspect one evidence anchor")
+    provenance_parser.add_argument("evidence_id", metavar="EVIDENCE_UUID")
+    provenance_parser.add_argument("--excerpt", action="store_true")
+    lint_parser = knowledge_sub.add_parser("lint", help="validate knowledge records and produce repairs")
+    export_parser = knowledge_sub.add_parser("export", help="emit the portable knowledge envelope")
+    check_import_parser = knowledge_sub.add_parser(
+        "check-import", help="validate a portable envelope against the vault"
+    )
+    for child in (
+        path_parser,
+        neighbors_parser,
+        resolve_parser,
+        candidates_parser,
+        provenance_parser,
+        lint_parser,
+        export_parser,
+        check_import_parser,
+    ):
+        child.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+        child.add_argument("--json", action="store_true")
+        child.add_argument("--verbose", action="store_true")
+    for graph_child in (path_parser, neighbors_parser):
+        graph_child.add_argument("--type", action="append", dest="types", default=[], metavar="RELATION_KIND")
+        graph_child.add_argument("--direction", choices=["out", "in", "both"], default="out")
+        graph_child.add_argument("--as-of", default=None, metavar="UTC")
+        graph_child.add_argument("--observed-by", default=None, metavar="UTC")
+        graph_child.add_argument("--software", default=None)
+        graph_child.add_argument("--software-version", default=None)
+        graph_child.add_argument("--max-depth", type=int, default=3)
+        graph_child.add_argument("--max-nodes", type=int, default=250)
+        graph_child.add_argument("--max-edges", type=int, default=1000)
 
     source = subparsers.add_parser("source", help="manage explicit local sources")
     source_sub = source.add_subparsers(dest="source_command", metavar="SUBCOMMAND")
@@ -787,6 +849,495 @@ def _run_source_import(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_endpoint(raw: str) -> Endpoint | None:
+    value = raw.strip()
+    if value.startswith("claim:"):
+        try:
+            return ClaimEndpoint("claim", ClaimId.parse(value[6:].strip().lower()))
+        except ValueError:
+            return None
+    try:
+        return NoteEndpoint("note", NoteId.parse(value.lower()))
+    except ValueError:
+        return None
+
+
+def _endpoint_payload(endpoint: Endpoint) -> dict[str, object]:
+    return {"kind": endpoint.kind, "id": endpoint.id.value}
+
+
+def _anchor_payload(anchor: object) -> dict[str, object]:
+    from knot_base.domain.provenance import NoteAnchor, SourceAnchor
+
+    if isinstance(anchor, SourceAnchor):
+        return {
+            "kind": "source",
+            "source_id": str(anchor.source_id),
+            "snapshot_hash": anchor.snapshot_hash.value,
+            "start": anchor.byte_span.start,
+            "end": anchor.byte_span.end,
+        }
+    assert isinstance(anchor, NoteAnchor)
+    return {
+        "kind": "note",
+        "note_id": anchor.note_id.value,
+        "node_id": str(anchor.node_id),
+        "snapshot_hash": anchor.snapshot_hash.value,
+        "binding": anchor.binding,
+        "start_byte": anchor.span.start_byte,
+        "end_byte": anchor.span.end_byte,
+    }
+
+
+def _knowledge_rules(settings: Settings) -> InventoryRules:
+    return InventoryRules(
+        excluded_dirs=settings.exclude,
+        include_obsidian=settings.include_obsidian,
+    )
+
+
+def _knowledge_query(args: argparse.Namespace, snapshot: KnowledgeSnapshot) -> Result[GraphQuery]:
+    from knot_base.domain.knowledge import RELATION_KINDS
+
+    kinds = tuple(args.types)
+    if any(kind not in RELATION_KINDS for kind in kinds):
+        return Err(Error("INVALID_ARGUMENT"))
+    if (args.software is None) != (args.software_version is None):
+        return Err(Error("INVALID_ARGUMENT"))
+    software = (args.software, args.software_version) if args.software is not None else None
+    try:
+        return Ok(
+            GraphQuery(
+                at=Revision(snapshot.revision.value),
+                kinds=kinds,
+                direction=args.direction,
+                as_of=args.as_of,
+                observed_by=args.observed_by,
+                software_version=software,
+                max_depth=1 if args.knowledge_command == "neighbors" else args.max_depth,
+                max_nodes=args.max_nodes,
+                max_edges=args.max_edges,
+            )
+        )
+    except ValueError:
+        return Err(Error("INVALID_ARGUMENT"))
+
+
+def _graph_for(snapshot: KnowledgeSnapshot) -> InMemoryKnowledgeGraph:
+    return InMemoryKnowledgeGraph(
+        Revision(snapshot.revision.value),
+        snapshot.confirmed_relations(),
+        claims=snapshot.claims,
+        complete=snapshot.complete,
+    )
+
+
+def _path_payload(result: object) -> dict[str, object]:
+    from knot_base.domain.knowledge_graph import PathResult
+
+    assert isinstance(result, PathResult)
+    return {
+        "state": result.state,
+        "steps": [
+            {
+                "relation_id": step.relation_id.value,
+                "kind": step.kind,
+                "source": _endpoint_payload(step.source),
+                "target": _endpoint_payload(step.target),
+                "direction": step.direction,
+                "evidence_ids": [item.value for item in step.evidence_ids],
+            }
+            for step in result.steps
+        ],
+        "scanned_edges": result.scanned_edges,
+        "visited_nodes": result.visited_nodes,
+        "partial": result.partial,
+    }
+
+
+def _read_stdin(limit: int) -> Result[bytes]:
+    payload = sys.stdin.buffer.read(limit + 1)
+    if len(payload) > limit:
+        return Err(Error("INVALID_ARGUMENT"))
+    return Ok(payload)
+
+
+def _decode_proposal_array(raw: bytes) -> Result[tuple[Relation, ...]]:
+    try:
+        payload = json.loads(raw.decode("utf-8", errors="strict"))
+    except (UnicodeDecodeError, ValueError):
+        return Err(Error("INVALID_ARGUMENT"))
+    if not isinstance(payload, list) or len(payload) > 50:
+        return Err(Error("INVALID_ARGUMENT"))
+    relations: list[Relation] = []
+    for entry in payload:
+        if not isinstance(entry, dict) or entry.get("record_type") != "relation":
+            return Err(Error("INVALID_ARGUMENT"))
+        record = entry.get("record")
+        if not isinstance(record, dict) or not isinstance(record.get("id"), str):
+            return Err(Error("INVALID_ARGUMENT"))
+        path = VaultRelativePath(f".knowledge/relations/{record['id']}.json")
+        try:
+            encoded = json.dumps(entry, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        except (TypeError, ValueError):
+            return Err(Error("INVALID_ARGUMENT"))
+        decoded = decode_record(path, encoded)
+        if not isinstance(decoded, Relation):
+            return Err(Error("INVALID_ARGUMENT"))
+        relations.append(decoded)
+    return Ok(tuple(relations))
+
+
+def _legacy_previews(session: object, inventory: VaultInventory) -> tuple[list[dict[str, object]], list[Diagnostic]]:
+    from knot_base.adapters.knowledge_reader import KnowledgeReadSession
+
+    assert isinstance(session, KnowledgeReadSession)
+    previews: list[dict[str, object]] = []
+    diagnostics: list[Diagnostic] = []
+    for entry in inventory.entries:
+        if entry.kind != "metadata" or not entry.path.value.endswith(".json"):
+            continue
+        read = session.read(entry.path, MAX_MANIFEST_JSON_BYTES)
+        if not isinstance(read, Ok):
+            diagnostics.append(Diagnostic("invalid_knowledge_record", "warning", path=entry.path))
+            continue
+        decoded = decode_record(entry.path, read.value)
+        if isinstance(decoded, LegacyView):
+            previews.append(
+                {
+                    "path": decoded.path.value,
+                    "record_type": decoded.record_type,
+                    "raw_digest": decoded.raw_digest.value,
+                    "proposed": [list(item) for item in decoded.proposed],
+                    "missing": list(decoded.missing),
+                    "retained": list(decoded.retained),
+                }
+            )
+    return previews, diagnostics
+
+
+def _graph_digest(snapshot: KnowledgeSnapshot) -> str:
+    import hashlib
+
+    material = {
+        "notes": sorted(note.id.value for note in snapshot.notes),
+        "claims": sorted(
+            (
+                {
+                    "id": claim.id.value,
+                    "note_id": claim.note_id.value,
+                    "origin": claim.origin,
+                    "epistemic_status": claim.epistemic_status,
+                    "evidence_ids": [item.value for item in claim.evidence_ids],
+                    "publication": claim.publication.state,
+                }
+                for claim in snapshot.claims
+            ),
+            key=lambda item: str(item["id"]),
+        ),
+        "relations": sorted(
+            (
+                {
+                    "id": relation.id.value,
+                    "source": _endpoint_payload(relation.source),
+                    "target": _endpoint_payload(relation.target),
+                    "kind": relation.kind,
+                    "status": relation.status,
+                    "epistemic_status": relation.epistemic_status,
+                    "evidence_ids": [item.value for item in relation.evidence_ids],
+                    "publication": relation.publication.state,
+                }
+                for relation in snapshot.relations
+            ),
+            key=lambda item: str(item["id"]),
+        ),
+        "evidence": sorted(
+            (
+                {
+                    "id": item.id.value,
+                    "excerpt_hash": item.excerpt_hash.value,
+                    "attribution": item.attribution,
+                }
+                for item in snapshot.evidence
+            ),
+            key=lambda item: str(item["id"]),
+        ),
+        "diagnostics": sorted((item.code, item.severity, item.subject_ref or "") for item in snapshot.diagnostics),
+    }
+    encoded = json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _run_knowledge(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    command = args.knowledge_command
+    if command is None:
+        parser.error("knowledge requires a subcommand")
+    clock = SystemClock()
+    request_id = SystemIdFactory().new()
+    verbose = bool(args.verbose)
+    configure_logging(sys.stderr, verbose=verbose)
+    sink = DiagnosticSink(sys.stderr, clock, request_id)
+    if verbose:
+        sink.emit("command_started", "debug", operation="knowledge")
+    resolved = _resolve_root(args)
+    if isinstance(resolved, Err):
+        return _finish_error("knowledge", args, resolved.error, str(request_id), sink)
+    root, _paths, settings = resolved.value
+    session = compose_knowledge_reader(root)
+    opened = session.open()
+    if isinstance(opened, Err):
+        return _finish_error("knowledge", args, opened.error, str(request_id), sink)
+    try:
+        rules = _knowledge_rules(settings)
+        scanned = session.scan(rules)
+        if isinstance(scanned, Err):
+            return _finish_error("knowledge", args, scanned.error, str(request_id), sink)
+        inventory = scanned.value
+        snapshot = load_knowledge_snapshot(
+            inventory,
+            session,
+            compose_parser(),
+            session=session,
+            rules=rules,
+        )
+        if isinstance(snapshot, Err):
+            return _finish_error("knowledge", args, snapshot.error, str(request_id), sink)
+        state = snapshot.value
+        if command == "lint":
+            legacy, extra = _legacy_previews(session, inventory)
+            diagnostics = (*state.diagnostics, *extra)
+            blocking = any(item.severity == "blocking" for item in diagnostics) or any(
+                item.state == "quarantined" for item in state.classifications
+            )
+            result: dict[str, object] = {
+                "diagnostics": _public_diagnostics(diagnostics),
+                "legacy": legacy,
+                "partial": not state.complete,
+            }
+            exit_override = 4 if blocking else 0
+        elif command == "resolve":
+            is_wikilink = args.query.strip().startswith("[[") and args.query.strip().endswith("]]")
+            if is_wikilink != (args.origin is not None):
+                return _finish_error("knowledge", args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+            origin = None
+            if args.origin is not None:
+                try:
+                    origin = NoteId.parse(args.origin.lower())
+                except ValueError:
+                    return _finish_error("knowledge", args, Error("NOT_FOUND"), str(request_id), sink)
+            resolution = resolve_entity(state, args.query, origin)
+            result = {
+                "state": resolution.state,
+                "method": resolution.method,
+                "note_id": resolution.note_id.value if resolution.note_id is not None else None,
+                "candidates": [item.value for item in resolution.candidates],
+                "truncated": resolution.truncated,
+            }
+            exit_override = 0
+        elif command == "candidates":
+            endpoint = _parse_endpoint(args.endpoint)
+            if endpoint is None:
+                return _finish_error("knowledge", args, Error("NOT_FOUND"), str(request_id), sink)
+            proposals: tuple[Relation, ...] = ()
+            if args.proposal_stdin:
+                proposal_raw = _read_stdin(1024 * 1024)
+                if isinstance(proposal_raw, Err):
+                    return _finish_error("knowledge", args, proposal_raw.error, str(request_id), sink)
+                proposal_decoded = _decode_proposal_array(proposal_raw.value)
+                if isinstance(proposal_decoded, Err):
+                    return _finish_error("knowledge", args, proposal_decoded.error, str(request_id), sink)
+                proposals = proposal_decoded.value
+            try:
+                review = review_candidates(state, endpoint, args.limit, proposals)
+            except ValueError:
+                return _finish_error("knowledge", args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+            result = {
+                "items": [
+                    {
+                        "relation_id": item.relation.id.value,
+                        "kind": item.relation.kind,
+                        "status": item.relation.status,
+                        "source": _endpoint_payload(item.relation.source),
+                        "target": _endpoint_payload(item.relation.target),
+                        "evidence_ids": [evidence.value for evidence in item.evidence_ids],
+                    }
+                    for item in review.items
+                ],
+                "refusals": [{"relation_id": item.relation_id.value, "code": item.code} for item in review.refusals],
+                "truncated": review.truncated,
+            }
+            exit_override = 0
+        elif command == "provenance":
+            try:
+                evidence_id = EvidenceId.parse(args.evidence_id.lower())
+            except ValueError:
+                return _finish_error("knowledge", args, Error("NOT_FOUND"), str(request_id), sink)
+            inspection = inspect_evidence(
+                state,
+                evidence_id,
+                include_excerpt=bool(args.excerpt),
+                reader=session,
+                parser=compose_parser(),
+            )
+            result = {
+                "state": inspection.state,
+                "historical": inspection.historical,
+                "check": None
+                if inspection.check is None
+                else {"state": inspection.check.state, "reason": inspection.check.reason},
+                "anchor": None if inspection.evidence is None else _anchor_payload(inspection.evidence.anchor),
+                "attribution": None if inspection.evidence is None else inspection.evidence.attribution,
+                "confidence": None if inspection.evidence is None else inspection.evidence.confidence,
+                "temporal": None
+                if inspection.evidence is None
+                else {
+                    "observed_at": inspection.evidence.temporal.observed_at,
+                    "valid_from": inspection.evidence.temporal.valid_from,
+                    "valid_until": inspection.evidence.temporal.valid_until,
+                },
+                "excerpt": None
+                if inspection.excerpt is None
+                else {
+                    "state": inspection.excerpt.state,
+                    "text": inspection.excerpt.text,
+                    "byte_length": inspection.excerpt.byte_length,
+                },
+            }
+            if inspection.evidence is None:
+                return _finish_error("knowledge", args, Error("NOT_FOUND"), str(request_id), sink)
+            if args.excerpt and inspection.excerpt is not None and inspection.excerpt.state != "ok":
+                return _finish_error("knowledge", args, Error("NOT_FOUND"), str(request_id), sink)
+            exit_override = 0
+        elif command in {"path", "neighbors"}:
+            if command == "path":
+                source = _parse_endpoint(args.from_endpoint)
+                target = _parse_endpoint(args.to_endpoint)
+                if source is None or target is None:
+                    return _finish_error("knowledge", args, Error("NOT_FOUND"), str(request_id), sink)
+            else:
+                source = _parse_endpoint(args.endpoint)
+                target = None
+                if source is None:
+                    return _finish_error("knowledge", args, Error("NOT_FOUND"), str(request_id), sink)
+            query = _knowledge_query(args, state)
+            if isinstance(query, Err):
+                return _finish_error("knowledge", args, query.error, str(request_id), sink)
+            graph = _graph_for(state)
+            if command == "path":
+                assert target is not None
+                path_outcome = graph.path(source, target, query.value)
+                if isinstance(path_outcome, Err):
+                    return _finish_error("knowledge", args, path_outcome.error, str(request_id), sink)
+                result = _path_payload(path_outcome.value)
+            else:
+                neighbor_outcome = graph.neighbors(source, query.value)
+                if isinstance(neighbor_outcome, Err):
+                    return _finish_error("knowledge", args, neighbor_outcome.error, str(request_id), sink)
+                page = neighbor_outcome.value
+                result = {
+                    "items": [
+                        {
+                            "relation_id": item.relation_id.value,
+                            "kind": item.kind,
+                            "endpoint": _endpoint_payload(item.endpoint),
+                            "direction": item.direction,
+                            "evidence_ids": [evidence.value for evidence in item.evidence_ids],
+                        }
+                        for item in page.items
+                    ],
+                    "truncated": page.truncated,
+                }
+            exit_override = 0
+        elif command == "export":
+            records: list[InterchangeRecord] = []
+            for metadata_entry in inventory.entries:
+                if metadata_entry.kind != "metadata" or not metadata_entry.path.value.endswith(".json"):
+                    continue
+                read = session.read(metadata_entry.path, MAX_MANIFEST_JSON_BYTES)
+                if isinstance(read, Err):
+                    return _finish_error("knowledge", args, read.error, str(request_id), sink)
+                export_decoded = decode_record(metadata_entry.path, read.value)
+                if isinstance(export_decoded, RecordRefusal):
+                    return _finish_error("knowledge", args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+                records.append(InterchangeRecord(metadata_entry.path, read.value.decode("utf-8")))
+            snapshots = tuple(
+                InterchangeSnapshot(snapshot_entry.path, snapshot_entry.content_hash)
+                for snapshot_entry in inventory.entries
+                if snapshot_entry.kind in {"note", "attachment", "original"} and snapshot_entry.content_hash is not None
+            )
+            note_paths = tuple(note_entry.path for note_entry in inventory.entries if note_entry.kind == "note")
+            envelope = encode_interchange(
+                Interchange(
+                    tuple(sorted(records, key=lambda item: item.path.value)),
+                    tuple(sorted(snapshots, key=lambda item: item.path.value)),
+                    tuple(sorted(note_paths)),
+                )
+            )
+            validated = session.validate_root()
+            if isinstance(validated, Err):
+                return _finish_error("knowledge", args, validated.error, str(request_id), sink)
+            print(envelope, end="")
+            return 0
+        elif command == "check-import":
+            import_raw = _read_stdin(MAX_MANIFEST_JSON_BYTES * 2)
+            if isinstance(import_raw, Err):
+                return _finish_error("knowledge", args, import_raw.error, str(request_id), sink)
+            import_decoded = decode_interchange(import_raw.value)
+            if isinstance(import_decoded, RecordRefusal):
+                return _finish_error("knowledge", args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+            import_envelope = import_decoded
+            by_path = {entry.path.value: entry for entry in inventory.entries}
+            for snapshot_entry in import_envelope.snapshots:
+                source_entry = by_path.get(snapshot_entry.path.value)
+                if source_entry is None:
+                    return _finish_error("knowledge", args, Error("NOT_FOUND"), str(request_id), sink)
+                if source_entry.content_hash != snapshot_entry.sha256:
+                    return _finish_error("knowledge", args, Error("STALE_REVISION"), str(request_id), sink)
+            destination_notes = {entry.path for entry in inventory.entries if entry.kind == "note"}
+            if destination_notes != set(import_envelope.note_paths):
+                return _finish_error("knowledge", args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+            imported = load_knowledge_snapshot(
+                inventory,
+                session,
+                compose_parser(),
+                RecordInput(
+                    kind="interchange",
+                    records=tuple((item.path, item.raw_text) for item in import_envelope.records),
+                ),
+                session=session,
+                rules=rules,
+            )
+            if isinstance(imported, Err):
+                return _finish_error("knowledge", args, imported.error, str(request_id), sink)
+            result = {
+                "state": "validated",
+                "notes": len(imported.value.notes),
+                "records": len(import_envelope.records),
+                "graph_digest": _graph_digest(imported.value),
+                "partial": not imported.value.complete,
+            }
+            exit_override = 0
+        else:
+            parser.error(f"unknown knowledge subcommand: {command}")
+        checked = session.validate_root()
+        if isinstance(checked, Err):
+            return _finish_error("knowledge", args, checked.error, str(request_id), sink)
+        if getattr(args, "json", False) or command == "lint":
+            payload: dict[str, object] = {
+                "schema_version": 1,
+                "ok": True,
+                "result": result,
+                "error": None,
+            }
+            _print_json(payload)
+        else:
+            for key, value in result.items():
+                print(f"{key}: {json.dumps(value, ensure_ascii=False, sort_keys=True)}")
+        return exit_override
+    finally:
+        session.close()
+
+
 def _run_vault(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.vault_command == "inspect":
         return _run_vault_inspect(args)
@@ -819,6 +1370,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         return _run_vault(args, parser)
     if args.command == "source":
         return _run_source(args, parser)
+    if args.command == "knowledge":
+        return _run_knowledge(args, parser)
     parser.error(f"unknown command: {args.command}")
 
 

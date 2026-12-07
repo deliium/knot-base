@@ -1,0 +1,10 @@
+{
+  "record": {
+    "human_approval_required": true,
+    "key": "vault",
+    "preserve_originals": true,
+    "summary": "Preserve originals and require human approval."
+  },
+  "record_type": "policy",
+  "schema_version": 2
+}

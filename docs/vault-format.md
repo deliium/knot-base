@@ -62,6 +62,37 @@ state may cost time to rebuild, but it never rewrites canonical content.
 - Plans 02/03 validate and render these records against actual input; plan 05 applies
   writes through the approval boundary.
 
+## Schema version 2
+
+v1-03 introduces schema-version-2 records for the canonical knowledge model. A record is
+one UTF-8 JSON envelope:
+
+```json
+{"schema_version": 2, "record_type": "evidence", "record": {"...": "..."}}
+```
+
+| Path | Record | Notes |
+|---|---|---|
+| `.knowledge/policy.json` | Policy | Both preservation and approval booleans must be true |
+| `.knowledge/sources/<source-id>.json` | Source | `source_id_for(content_hash, media_type)`; archive path is content-addressed |
+| `.knowledge/evidence/<uuid>.json` | Evidence | Source-byte or note-structure anchor; excerpt digest |
+| `.knowledge/claims/<uuid>.json` | Claim | Owning note UUID, evidence ids, publication |
+| `.knowledge/relations/<uuid>.json` | Relation | Typed endpoints, status, evidence, temporal, publication |
+| `.knowledge/decisions/<uuid>.json` | Decision | Subject/evidence/endpoint digests and review provenance |
+| `.knowledge/transformations/<uuid>.json` | TransformationMap | Ordered input/output evidence ids |
+| `.knowledge/events/<uuid>.json` | ProvenanceEvent | Immutable observed/imported/transformed/reviewed/superseded record |
+| `.knowledge/originals/sha256/<digest>` | Original bytes | Canonical, immutable |
+
+Canonical notes remain the authority for note content, aliases and trails. Schema-version-1
+records are decoded as read-only legacy views with a migration preview; they are never
+upgraded or rewritten by a read command. Two devices reading identical v2 records get
+identical typed values. Conflicts, duplicate keys/ids, unknown fields, invalid timestamps
+and wrong scalar types are refused with stable diagnostics.
+
+The local SQLite/FTS5 index is not required to survive a clone. `kb knowledge` rebuilds a
+bounded in-memory graph and validates portable records on every invocation. See
+`docs/knowledge-model.md` and `docs/adr/0008-portable-knowledge-graph.md`.
+
 ## Optional private results repository
 
 A second, optional private Git repository may later synchronize **immutable

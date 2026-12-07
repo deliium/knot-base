@@ -25,6 +25,8 @@ from knot_base.domain.identity import (
     VaultRelativePath,
 )
 from knot_base.domain.indexes import IndexFingerprint
+from knot_base.domain.knowledge import Endpoint
+from knot_base.domain.knowledge_graph import ExpandedNode, GraphQuery, NeighborPage, PathResult
 from knot_base.domain.markdown import MarkdownDocument
 from knot_base.domain.records import (
     AuditEvent,
@@ -116,6 +118,14 @@ class GraphIndex(Protocol):
 
 class GraphRepository(GraphIndex, Protocol):
     """Compatibility name for the existing graph-store seam."""
+
+
+class TypedKnowledgeGraph(Protocol):
+    """Read-only typed graph over one validated snapshot revision."""
+
+    def neighbors(self, endpoint: Endpoint, query: GraphQuery) -> Result[NeighborPage]: ...
+    def expand(self, endpoint: Endpoint, query: GraphQuery) -> Result[tuple[ExpandedNode, ...]]: ...
+    def path(self, source: Endpoint, target: Endpoint, query: GraphQuery) -> Result[PathResult]: ...
 
 
 class StructuralIndex(Protocol):

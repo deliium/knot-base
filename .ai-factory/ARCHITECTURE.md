@@ -76,3 +76,16 @@ explicit abstention; `ContextBudget` and `ContextExpansionPolicy` bound context 
 `AdaptiveRetrievalPolicy` keeps L0/L1 LLM-free and gates optional L2/L3. Production
 parsing/tree building belongs to v1-02, graph extraction to v1-03 and HHKR retrieval to
 v1-04. See `docs/adr/0006-hierarchical-retrieval-contracts.md`.
+
+## v1-03 canonical knowledge and provenance
+
+`src/knot_base/domain/knowledge.py`, `provenance.py`, `knowledge_codec.py` and
+`knowledge_graph.py` define notes, claims, typed relations, evidence anchors, decisions,
+temporal context and bounded graph contracts. `application/knowledge_snapshot.py`
+validates a coherent read model; `adapters/knowledge_reader.py` pins one vault root;
+`adapters/knowledge_graph.py` is a read-only in-memory BFS graph.
+`application/knowledge_queries.py` resolves entities, inspects inert candidates and
+re-reads explicit excerpts. `kb knowledge ...` composes only read capabilities and never
+receives a writer, review gateway or network provider. SQLite/FTS5 remains `NOT_ADOPTED`;
+v1-06 owns any durable index lifecycle. See `docs/knowledge-model.md` and
+`docs/adr/0008-portable-knowledge-graph.md`.

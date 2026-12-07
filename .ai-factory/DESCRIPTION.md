@@ -47,12 +47,13 @@ ci/                 offline Linux runner and systemd templates
 ## Commands
 
 Current: `kb --help`, `kb version`, `kb doctor [--vault ABSOLUTE_PATH] [--json]
-[--verbose]`, `kb vault inspect|parse|structure|ids`, `kb source import`.
+[--verbose]`, `kb vault inspect|parse|structure|ids`, `kb source import`,
+`kb knowledge lint|resolve|path|neighbors|candidates|provenance|export|check-import`.
 
 The foundation also ships HHKR contracts (canonical note versus derived structural
 node, `DocumentTree`, derived index fingerprints, grounded retrieval results, context
 budgets and L0–L3 escalation). They are interfaces and validation only; the Markdown
-AST/tree belongs to v1-02, graph extraction to v1-03 and retrieval to v1-04.
+AST/tree belongs to v1-02, typed graph/provenance to v1-03 and retrieval to v1-04.
 
 Later v1 (not yet implemented): `kb vault inspect`, `kb source stage`, `kb analyze`,
 `kb proposals list|show|review`, `kb apply`, `kb recover`, `kb index rebuild`,

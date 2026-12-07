@@ -1,0 +1,17 @@
+{
+  "record": {
+    "archive_path": ".knowledge/originals/sha256/80af778833c439e79a6d977be71d9cf1278eb0843dcc28d7832c9762ef1700f7",
+    "attribution": "Fixture owner",
+    "content_hash": "80af778833c439e79a6d977be71d9cf1278eb0843dcc28d7832c9762ef1700f7",
+    "id": "src-80af778833c439e79a6d977be71d9cf1278eb0843dcc28d7832c9762ef1700f7-txt",
+    "media_type": "text/plain",
+    "observed_at": "2026-12-07T00:00:00Z",
+    "origin": {
+      "kind": "vault_path",
+      "path": "Source.md"
+    },
+    "size": 34
+  },
+  "record_type": "source",
+  "schema_version": 2
+}

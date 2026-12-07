@@ -12,6 +12,7 @@ from pathlib import Path
 from knot_base.adapters.derived_store import DerivedStore
 from knot_base.adapters.git_probe import RuntimeGitProbe
 from knot_base.adapters.importers import ImporterRegistry, default_registry
+from knot_base.adapters.knowledge_reader import KnowledgeReadSession
 from knot_base.adapters.markdown_parser import ObsidianMarkdownParser
 from knot_base.adapters.note_reader import VaultNoteReader
 from knot_base.adapters.source_store import LocalSourceStore
@@ -146,6 +147,12 @@ def compose_derived_store(paths: XdgPaths, vault: Path, *, area: str = "cache") 
 
 def compose_note_reader(root: Path) -> VaultNoteReader:
     return VaultNoteReader(root)
+
+
+def compose_knowledge_reader(root: Path) -> KnowledgeReadSession:
+    """Bind a read-only pinned knowledge session. No writer capability is created."""
+
+    return KnowledgeReadSession(root)
 
 
 def compose_data_store(paths: XdgPaths) -> Result[DerivedStore]:

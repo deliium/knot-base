@@ -1,0 +1,15 @@
+{
+  "record": {
+    "decision_id": null,
+    "id": "60000000-0000-4000-8000-000000000001",
+    "inputs": [
+      "30000000-0000-4000-8000-000000000003"
+    ],
+    "operation": "copy",
+    "outputs": [
+      "30000000-0000-4000-8000-000000000001"
+    ]
+  },
+  "record_type": "transformation",
+  "schema_version": 2
+}

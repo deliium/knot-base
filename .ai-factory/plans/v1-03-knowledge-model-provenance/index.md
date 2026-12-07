@@ -5,7 +5,7 @@ Mode: ultra
 Plan ID: `v1-03-knowledge-model-provenance`
 Branch: main
 Created: 2026-12-07
-Status: in implementation — v1-02 owner acceptance recorded 2026-12-07
+Status: implemented locally — qualified release gates NOT RUN
 
 ## Original Request
 v1-03-knowledge-model-provenance
@@ -182,12 +182,12 @@ Authority: Original Request governs product scope; project rules and dependency 
 - [x] Task 4: Validate linked knowledge snapshots ([details](phase-02-portable-records.md#task-4-validate-linked-knowledge-snapshots)) (depends on 3)
 
 ### Phase 3: Bounded local knowledge graph
-- [ ] Task 5: Build deterministic graph and entity resolution ([details](phase-03-graph.md#task-5-build-deterministic-graph-and-entity-resolution)) (depends on 4)
-- [ ] Task 6: Explain paths and inspect inert candidates ([details](phase-03-graph.md#task-6-explain-paths-and-inspect-inert-candidates)) (depends on 4, 5)
+- [x] Task 5: Build deterministic graph and entity resolution ([details](phase-03-graph.md#task-5-build-deterministic-graph-and-entity-resolution)) (depends on 4)
+- [x] Task 6: Explain paths and inspect inert candidates ([details](phase-03-graph.md#task-6-explain-paths-and-inspect-inert-candidates)) (depends on 4, 5)
 
 ### Phase 4: Read-only CLI, portable fixtures and offline acceptance
-- [ ] Task 7: Expose read-only knowledge commands ([details](phase-04-cli-acceptance.md#task-7-expose-read-only-knowledge-commands)) (depends on 3, 4, 6)
-- [ ] Task 8: Prove clone portability and document the format ([details](phase-04-cli-acceptance.md#task-8-prove-clone-portability-and-document-the-format)) (depends on 7)
+- [x] Task 7: Expose read-only knowledge commands ([details](phase-04-cli-acceptance.md#task-7-expose-read-only-knowledge-commands)) (depends on 3, 4, 6)
+- [x] Task 8: Prove clone portability and document the format ([details](phase-04-cli-acceptance.md#task-8-prove-clone-portability-and-document-the-format)) (depends on 7)
 
 ## Commit Plan
 
@@ -212,6 +212,14 @@ Authority: Original Request governs product scope; project rules and dependency 
 - Canonical identity, evidence, temporal status, and approved relationships survive clone, rebuild and validated export/reimport. Legacy and conflicted records preserve originals and expose repair findings.
 - Graph explains confirmed multi-hop results, exhaustive no-path and budget limits; candidates/stale evidence stay distinguishable. Rich notes and the ordered trail remain ordinary Obsidian Markdown.
 - Tests, Ruff and strict mypy pass, mandatory documentation is complete, and unrun release gates remain explicitly recorded.
+
+## Implementation Record (2026-12-07)
+
+- Tasks 1–8 completed locally on `main` in two local commits; no branch, worktree, push or PR.
+- Local gates: 557 passed, 2 release-only skips; Ruff clean (151 files); strict mypy clean (64 files); `ci/check-v1-02.sh` and `ci/check-v1-03.sh` pass.
+- Documentation: `docs/knowledge-model.md`, `docs/adr/0008-portable-knowledge-graph.md`, README, vault format, architecture and threat model updated. `/aif-docs` checkpoint satisfied by these targeted updates; no full docs restructure was performed.
+- v1-02 roadmap checkbox remains open: owner acceptance was recorded for this implementation run only.
+- Qualified wheelhouse and network-isolated gates remain `NOT RUN`; no dependency or network capability was added. SQLite/FTS5 remains `NOT_ADOPTED`.
 
 ## Offline Demonstration
 

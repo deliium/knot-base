@@ -5,6 +5,7 @@ from pathlib import Path
 
 from knot_base.adapters.knowledge_reader import KnowledgeReadSession, ReadBudget
 from knot_base.adapters.markdown_parser import ObsidianMarkdownParser
+from knot_base.application.knowledge_queries import inspect_evidence
 from knot_base.application.knowledge_snapshot import RecordInput, load_knowledge_snapshot
 from knot_base.domain.identity import ContentHash, NoteId, StructuralNodeId, VaultRelativePath
 from knot_base.domain.knowledge import (
@@ -553,3 +554,28 @@ def test_interchange_records_are_used_without_destination_metadata(tmp_path: Pat
     assert isinstance(result, Ok)
     assert result.value.evidence_item(evidence.id) is not None
     assert a.value in {note.id.value for note in result.value.notes}
+
+
+def test_inspect_evidence_returns_exact_excerpt_only_on_request(tmp_path: Path) -> None:
+    _a, _b, _c, _r1, _r2 = build_two_hop_vault(tmp_path)
+    evidence_id = EvidenceId.parse("30000000-0000-4000-8000-000000000001")
+    with KnowledgeReadSession(tmp_path) as session:
+        result = load(tmp_path, session)
+        assert isinstance(result, Ok)
+        snapshot = result.value
+        without = inspect_evidence(snapshot, evidence_id, include_excerpt=False, reader=session, parser=PARSER)
+        assert without.state == "current"
+        assert without.excerpt is None
+        with_text = inspect_evidence(snapshot, evidence_id, include_excerpt=True, reader=session, parser=PARSER)
+        assert with_text.excerpt is not None
+        assert with_text.excerpt.state == "ok"
+        assert with_text.excerpt.text is not None
+        assert "Overview body." in with_text.excerpt.text
+        missing = inspect_evidence(
+            snapshot,
+            EvidenceId.parse("30000000-0000-4000-8000-000000000099"),
+            include_excerpt=True,
+            reader=session,
+            parser=PARSER,
+        )
+        assert missing.state == "missing"

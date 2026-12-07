@@ -1,0 +1,34 @@
+{
+  "record": {
+    "actor_label": "fixture-owner",
+    "decided_at": "2026-12-07T00:00:00Z",
+    "endpoint_claim_digests": [
+      {
+        "digest": "68e2d68738baaf4bb5c0233d82037767680c8d407931038f4d30865f00c750b1",
+        "id": "10000000-0000-4000-8000-000000000001"
+      },
+      {
+        "digest": "82953e317c2f03722c433fd403aaae8737ff659ae261f8c84ceb131ed738f32e",
+        "id": "10000000-0000-4000-8000-000000000002"
+      }
+    ],
+    "evidence_digests": [
+      {
+        "digest": "44002b718e577fe552143264fa9b1737f9fd7c24bae96087d73ad38b4119e431",
+        "id": "30000000-0000-4000-8000-000000000001"
+      },
+      {
+        "digest": "b155f40eab3e00dfc2b6a7e6500f47ce0c61f3027d14349e65a9f68a233d7531",
+        "id": "30000000-0000-4000-8000-000000000002"
+      }
+    ],
+    "id": "50000000-0000-4000-8000-000000000005",
+    "outcome": "accepted",
+    "rationale": "Synthetic fixture decision.",
+    "subject_digest": "c707c4eabb19d45a781256a7ac0d607d6c7c238149db0a8d76b2c4cd1d55e713",
+    "subject_id": "40000000-0000-4000-8000-000000000003",
+    "subject_kind": "relation"
+  },
+  "record_type": "decision",
+  "schema_version": 2
+}

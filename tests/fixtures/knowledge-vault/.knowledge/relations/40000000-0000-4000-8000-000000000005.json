@@ -1,0 +1,32 @@
+{
+  "record": {
+    "epistemic_status": "uncertain",
+    "evidence_ids": [
+      "30000000-0000-4000-8000-000000000001"
+    ],
+    "id": "40000000-0000-4000-8000-000000000005",
+    "kind": "similar_to",
+    "publication": {
+      "decision_id": null,
+      "state": "unreviewed"
+    },
+    "source": {
+      "id": "20000000-0000-4000-8000-000000000001",
+      "kind": "note"
+    },
+    "status": "inferred",
+    "target": {
+      "id": "20000000-0000-4000-8000-000000000003",
+      "kind": "note"
+    },
+    "temporal": {
+      "observed_at": "2026-12-07T00:00:00Z",
+      "software": null,
+      "valid_from": null,
+      "valid_until": null,
+      "version": null
+    }
+  },
+  "record_type": "relation",
+  "schema_version": 2
+}

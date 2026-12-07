@@ -20,12 +20,25 @@ kb vault parse --vault ABSOLUTE_PATH --path RELATIVE_PATH [--json] [--require-tr
 kb vault structure --vault ABSOLUTE_PATH [--json] [--rebuild] [--prune]
 kb vault ids --vault ABSOLUTE_PATH [--json] [--write-drafts]
 kb source import --file ABSOLUTE_PATH [--media-type auto|markdown|html|text|pdf|docx] [--dry-run] [--json]
+kb knowledge lint --vault ABSOLUTE_PATH [--json]
+kb knowledge resolve QUERY [--origin NOTE_UUID] --vault ABSOLUTE_PATH [--json]
+kb knowledge path FROM TO --vault ABSOLUTE_PATH [--type KIND] [--direction out|in|both] [--json]
+kb knowledge neighbors ENDPOINT --vault ABSOLUTE_PATH [--direction out|in|both] [--json]
+kb knowledge candidates ENDPOINT [--proposal-stdin] --vault ABSOLUTE_PATH [--json]
+kb knowledge provenance EVIDENCE_UUID [--excerpt] --vault ABSOLUTE_PATH [--json]
+kb knowledge export --vault ABSOLUTE_PATH
+kb knowledge check-import --vault ABSOLUTE_PATH [--json] < envelope.json
 ```
 
 All `vault` and `source` commands are read-only with respect to the vault. Structural
 artifacts and staged sources live under XDG cache/data. UUID drafts are **proposals**, not
 applied changes; v1-05 performs reviewed application. PDF/DOCX import is unavailable
 until `docs/source-adapter-qualification.md` records an adopted, tested adapter.
+
+`kb knowledge` commands are also read-only: they validate portable `.knowledge/` records,
+rebuild a bounded in-memory graph and print confirmed paths or inert candidates. `export`
+contains sensitive vault data; `check-import` never writes. See
+[`docs/knowledge-model.md`](docs/knowledge-model.md).
 
 - `kb doctor` is read-only. It inspects Python/Linux prerequisites, XDG paths, local
   configuration, vault selection and optional capabilities. It never scans notes,
@@ -114,6 +127,8 @@ git symbolic-ref --short HEAD   # must print: main
 - [`docs/dependencies.md`](docs/dependencies.md) — license/admission policy
 - [`docs/development.md`](docs/development.md) — contributor workflow
 - [`docs/vault-format.md`](docs/vault-format.md) — canonical vs local data
+- [`docs/knowledge-model.md`](docs/knowledge-model.md) — notes, claims, typed graph and provenance
+- [`docs/examples/`](docs/examples/) — example local configuration
 
 ## License
 

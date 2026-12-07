@@ -109,6 +109,9 @@ class KnowledgeSnapshot:
     classifications: tuple[Classification, ...]
     diagnostics: tuple[Diagnostic, ...]
     complete: bool
+    link_context: LinkContext | None = None
+    identity_by_path: tuple[tuple[VaultRelativePath, NoteId], ...] = ()
+    note_paths: tuple[tuple[NoteId, VaultRelativePath], ...] = ()
 
     def note(self, note_id: NoteId) -> Note | None:
         return next((item for item in self.notes if item.id == note_id), None)
@@ -736,9 +739,7 @@ def load_knowledge_snapshot(
                     if binding is None:
                         binding_ok = False
                     else:
-                        from knot_base.domain.knowledge import ClaimDigest
-
-                        expected_endpoints.append(ClaimDigest(claim.id, binding))
+                        expected_endpoints.append(ClaimDigest(endpoint_claim.id, binding))
             if binding_ok:
                 binding_ok = (
                     tuple(sorted(expected_endpoints, key=lambda item: item.id)) == decision.endpoint_claim_digests
@@ -868,6 +869,9 @@ def load_knowledge_snapshot(
             classifications=tuple(classifications),
             diagnostics=bag.items(),
             complete=inventory.complete,
+            link_context=link_context,
+            identity_by_path=tuple(sorted(identity_by_path.items())),
+            note_paths=tuple(sorted((note.id, note.path) for note in notes)),
         )
     )
 
