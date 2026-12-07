@@ -191,6 +191,23 @@ write capability and no SQLite dependency. The storage-neutral node/edge row con
 documented for a future qualified index owned by v1-06. See `docs/knowledge-model.md`
 and `docs/adr/0008-portable-knowledge-graph.md`.
 
+## Hybrid retrieval (v1-04)
+
+`application/retrieval_snapshot.py` freezes a retrieval view from the already validated
+snapshot: canonical note bytes, v1-02 trees, observed asset hashes, evidence checks and
+confirmed graph input. `adapters/retrieval_fts.py` holds a rebuildable SQLite FTS5 index
+under XDG data, keyed by vault fingerprint, with exclusive/shared `flock`, generation
+metadata, per-note fingerprints and atomic sibling rebuilds. `application/retrieval_queries.py`
+performs deterministic feed fusion, re-grounds every row against note bytes/tree and
+exposes L0/L1 only; `application/context_builder.py` renders cited context under a strict
+whole-buffer budget. `adapters/vector_store.py` and `local_embeddings.py` implement the
+optional dense contract with fake/absent-provider fallback; no weights ship.
+
+The retrieval subsystem receives no vault writer, review gateway or network client. It
+owns retrieval-specific index schema and migrations; v1-06 still owns durable index
+lifecycle and v1-05 owns canonical application. See `docs/retrieval.md` and ADR 0009
+(SQLite/FTS5 public-domain admission).
+
 ## Architectural decisions
 
 See `docs/adr/` for the records:
@@ -207,6 +224,8 @@ See `docs/adr/` for the records:
   identity drafts and read-only ingestion.
 - `0008-portable-knowledge-graph.md` — portable typed records, hash-bound evidence,
   bounded in-memory graph and provenance trust boundaries.
+- `0009-sqlite-fts5-admission.md` — official public-domain SQLite/FTS5 admission,
+  runtime capability and non-adopted extensions.
 
 ## Foundation limits
 

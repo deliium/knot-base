@@ -16,12 +16,16 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from knot_base.adapters.knowledge_graph import InMemoryKnowledgeGraph
+from knot_base.application.context_builder import BudgetedContextBuilder
 from knot_base.application.identity_plan import build_identity_plan, publish_identity_drafts
 from knot_base.application.inventory import scan_inventory
 from knot_base.application.knowledge_queries import inspect_evidence, resolve_entity, review_candidates
 from knot_base.application.knowledge_snapshot import KnowledgeSnapshot, RecordInput, load_knowledge_snapshot
 from knot_base.application.links_report import build_links_report
 from knot_base.application.maintenance import prune_structural_cache
+from knot_base.application.retrieval_graph import bounded_path
+from knot_base.application.retrieval_queries import RetrievalQueries
+from knot_base.application.retrieval_snapshot import RetrievalSnapshot, build_retrieval_snapshot
 from knot_base.application.source_import import import_source as run_import
 from knot_base.application.source_import import stage_source
 from knot_base.application.structure import StructureScanRequest, scan_structure
@@ -34,6 +38,7 @@ from knot_base.bootstrap import (
     compose_knowledge_reader,
     compose_note_reader,
     compose_parser,
+    compose_retrieval_index,
     compose_source_store,
 )
 from knot_base.diagnostics import (
@@ -72,6 +77,8 @@ from knot_base.domain.markdown import Frontmatter, MarkdownDocument
 from knot_base.domain.provenance import HttpOrigin, NoteAnchor, SourceAnchor, VaultPathOrigin
 from knot_base.domain.records import SourceRef
 from knot_base.domain.results import Err, Error, Ok, Result
+from knot_base.domain.retrieval import RetrievalLevel, RetrievalRequest
+from knot_base.domain.retrieval_index import SearchOptions
 from knot_base.domain.sources import build_source_manifest, source_id_for
 from knot_base.domain.structure import DocumentTree
 from knot_base.domain.tree_builder import build_document_tree
@@ -225,6 +232,55 @@ def build_parser() -> argparse.ArgumentParser:
         graph_child.add_argument("--max-depth", type=int, default=3)
         graph_child.add_argument("--max-nodes", type=int, default=250)
         graph_child.add_argument("--max-edges", type=int, default=1000)
+
+    index_parser = subparsers.add_parser("index", help="build the rebuildable local retrieval index")
+    index_sub = index_parser.add_subparsers(dest="index_command", metavar="SUBCOMMAND")
+    build_parser = index_sub.add_parser("build", help="build or refresh the local lexical index")
+    build_parser.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+    build_parser.add_argument("--rebuild", action="store_true")
+    build_parser.add_argument("--dense", choices=["off", "local"], default="off")
+    build_parser.add_argument(
+        "--dense-variant",
+        choices=["raw-leaf-v1", "heading-leaf-v1"],
+        default="heading-leaf-v1",
+    )
+    build_parser.add_argument("--json", action="store_true")
+    build_parser.add_argument("--verbose", action="store_true")
+
+    search_parser = subparsers.add_parser("search", help="offline grounded lexical/structural search")
+    search_parser.add_argument("query", metavar="QUERY")
+    search_parser.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+    search_parser.add_argument("--level", choices=["l0", "l1", "l2", "l3"], default="l1")
+    search_parser.add_argument("--limit", type=int, default=10)
+    search_parser.add_argument("--note", default=None, metavar="NOTE_UUID")
+    search_parser.add_argument("--path", default=None, metavar="RELATIVE_PATH")
+    search_parser.add_argument("--source", default=None, metavar="SOURCE_ID")
+    search_parser.add_argument("--heading", default=None, metavar="TEXT")
+    search_parser.add_argument("--tag", default=None, metavar="TAG")
+    search_parser.add_argument("--origin", default=None, metavar="NOTE_UUID")
+    search_parser.add_argument("--graph", action="store_true")
+    search_parser.add_argument("--dense", choices=["off", "local"], default="off")
+    search_parser.add_argument(
+        "--dense-variant",
+        choices=["raw-leaf-v1", "heading-leaf-v1"],
+        default="heading-leaf-v1",
+    )
+    search_parser.add_argument("--context-tokens", type=int, default=1024)
+    search_parser.add_argument("--json", action="store_true")
+    search_parser.add_argument("--verbose", action="store_true")
+
+    graph = subparsers.add_parser("graph", help="bounded typed graph navigation")
+    graph_sub = graph.add_subparsers(dest="graph_command", metavar="SUBCOMMAND")
+    graph_path = graph_sub.add_parser("path", help="explain a bounded confirmed path")
+    graph_path.add_argument("--from", dest="from_endpoint", required=True, metavar="ENDPOINT")
+    graph_path.add_argument("--to", dest="to_endpoint", required=True, metavar="ENDPOINT")
+    graph_path.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+    graph_path.add_argument("--max-hops", type=int, default=4)
+    graph_path.add_argument("--kind", action="append", dest="kinds", default=[], metavar="RELATION_KIND")
+    graph_path.add_argument("--direction", choices=["out", "in", "both"], default="out")
+    graph_path.add_argument("--as-of", default=None, metavar="UTC_INSTANT")
+    graph_path.add_argument("--json", action="store_true")
+    graph_path.add_argument("--verbose", action="store_true")
 
     source = subparsers.add_parser("source", help="manage explicit local sources")
     source_sub = source.add_subparsers(dest="source_command", metavar="SUBCOMMAND")
@@ -1262,6 +1318,466 @@ def _graph_digest(snapshot: KnowledgeSnapshot) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+_RETRIEVAL_LEVELS: dict[str, RetrievalLevel] = {
+    "l0": "L0_DIRECT",
+    "l1": "L1_STRUCTURAL",
+    "l2": "L2_REASONING",
+    "l3": "L3_DEEP",
+}
+
+
+def _view_payload(view: RetrievalSnapshot) -> dict[str, object]:
+    return {
+        "revision": view.revision,
+        "generation": view.generation,
+        "notes": view.coverage.notes,
+        "units": view.coverage.units,
+        "partial": view.coverage.partial,
+        "coverage_reasons": list(view.coverage.reasons),
+    }
+
+
+def _citation_payload(view: RetrievalSnapshot, citation: object) -> dict[str, object]:
+    from knot_base.domain.retrieval_index import VerifiedCitation
+
+    assert isinstance(citation, VerifiedCitation)
+    origin = view.source_raw(citation.source_locator.source_id) if citation.source_locator is not None else None
+    return {
+        "note_id": citation.note_id.value,
+        "note_hash": citation.note_hash.value,
+        "path": citation.path.value,
+        "node_id": str(citation.node_id),
+        "start_byte": citation.span.start_byte,
+        "end_byte": citation.span.end_byte,
+        "start_line": citation.span.start_line,
+        "end_line": citation.span.end_line,
+        "heading_path": list(citation.heading_path),
+        "result_type": citation.result_type,
+        "origin": citation.origin,
+        "source_locator": None
+        if citation.source_locator is None
+        else {
+            "source_id": citation.source_locator.source_id,
+            "snapshot_hash": citation.source_locator.snapshot_hash.value,
+            "start_byte": citation.source_locator.start_byte,
+            "end_byte": citation.source_locator.end_byte,
+        },
+        "original_available": origin is not None,
+    }
+
+
+def _search_payload(view: RetrievalSnapshot, response: object) -> dict[str, object]:
+    from knot_base.domain.retrieval_index import SearchResponse
+
+    assert isinstance(response, SearchResponse)
+    payload: dict[str, object] = {
+        "revision": response.revision,
+        "generation": response.generation,
+        "requested_level": response.requested_level,
+        "effective_level": response.effective_level,
+        "partial": response.partial,
+        "feeds": list(response.feeds),
+        "diagnostics": sorted(set(response.diagnostics) | set(response.result.diagnostics)),
+        "status": "abstained" if response.result.abstained else "ok",
+        "hits": [
+            {
+                "rank": hit.candidate.rank,
+                "score": hit.candidate.score,
+                "method": hit.candidate.path,
+                "result_type": hit.candidate.result_type,
+                "origin": hit.candidate.origin,
+                "contributions": [
+                    {
+                        "feed": contribution.feed,
+                        "rank": contribution.rank,
+                        "weight": f"{contribution.weight_numerator}/{contribution.weight_denominator}",
+                    }
+                    for contribution in hit.contributions
+                ],
+                "citation": _citation_payload(view, hit.citation),
+            }
+            for hit in response.hits
+        ],
+        "context": None,
+    }
+    selection = response.context
+    if selection is not None:
+        payload["context"] = {
+            "status": "budget_exhausted" if selection.bundle.abstained else "ok",
+            "used_tokens": selection.bundle.used_tokens,
+            "used_bytes": selection.bundle.used_bytes,
+            "used_characters": selection.bundle.used_characters,
+            "budget_tokens": selection.bundle.budget.max_tokens,
+            "segments": [
+                {
+                    "ordinal": record.ordinal,
+                    "reason": record.reason,
+                    "citation": _citation_payload(view, record.citation),
+                }
+                for record in selection.records
+            ],
+            "rendered": selection.rendered,
+        }
+    return payload
+
+
+def _print_search_text(view: RetrievalSnapshot, response: object) -> None:
+    from knot_base.domain.retrieval_index import SearchResponse
+
+    assert isinstance(response, SearchResponse)
+    print(
+        f"revision: {response.revision}  generation: {response.generation}  "
+        f"effective: {response.effective_level}  status: {'abstained' if response.result.abstained else 'ok'}"
+    )
+    if response.diagnostics:
+        print("diagnostics: " + ", ".join(response.diagnostics))
+    for hit in response.hits:
+        raw = view.raw(hit.candidate.note_id) or b""
+        text = raw[hit.candidate.span.start_byte : hit.candidate.span.end_byte].decode("utf-8", errors="replace")
+        first_line = next((line.strip() for line in text.splitlines() if line.strip()), "")
+        heading = " / ".join(hit.citation.heading_path)
+        print(
+            f"{hit.candidate.rank}. {hit.citation.path.value}"
+            f" [{hit.candidate.note_id.value}]"
+            f" {hit.candidate.span.start_byte}:{hit.candidate.span.end_byte}"
+            f" ({hit.candidate.path})"
+        )
+        if heading:
+            print(f"   section: {heading}")
+        if first_line:
+            print(f"   {first_line[:200]}")
+    if response.context is not None and response.context.bundle.abstained:
+        print("context: BUDGET_EXHAUSTED")
+    elif response.context is not None:
+        print(
+            f"context: {response.context.bundle.used_tokens} estimated tokens, {len(response.context.records)} segments"
+        )
+        if response.context.rendered:
+            print("--- context ---")
+            print(response.context.rendered)
+            print("--- end context ---")
+
+
+def _run_index_build(args: argparse.Namespace) -> int:
+    command = "index_build"
+    clock = SystemClock()
+    request_id = SystemIdFactory().new()
+    verbose = bool(args.verbose)
+    configure_logging(sys.stderr, verbose=verbose)
+    sink = DiagnosticSink(sys.stderr, clock, request_id)
+    if args.dense == "off" and args.dense_variant != "heading-leaf-v1":
+        return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+    resolved = _resolve_root(args)
+    if isinstance(resolved, Err):
+        return _finish_error(command, args, resolved.error, str(request_id), sink)
+    root, paths, settings = resolved.value
+    session = compose_knowledge_reader(root)
+    opened = session.open()
+    if isinstance(opened, Err):
+        return _finish_error(command, args, opened.error, str(request_id), sink)
+    try:
+        rules = _knowledge_rules(settings)
+        scanned = session.scan(rules)
+        if isinstance(scanned, Err):
+            return _finish_error(command, args, scanned.error, str(request_id), sink)
+        snapshot = load_knowledge_snapshot(
+            scanned.value, session, compose_parser(), session=session, rules=rules, retrieval=True
+        )
+        if isinstance(snapshot, Err):
+            return _finish_error(command, args, snapshot.error, str(request_id), sink)
+        view_result = build_retrieval_snapshot(snapshot.value)
+        if isinstance(view_result, Err):
+            return _finish_error(command, args, view_result.error, str(request_id), sink)
+        view = view_result.value
+        index_result = compose_retrieval_index(paths, root)
+        if isinstance(index_result, Err):
+            return _finish_error(command, args, index_result.error, str(request_id), sink)
+        expected = snapshot.value.revision
+
+        def revalidate() -> Result[None]:
+            second = session.scan(rules)
+            if isinstance(second, Err):
+                return second
+            fresh = load_knowledge_snapshot(second.value, session, compose_parser(), session=session, rules=rules)
+            if isinstance(fresh, Err):
+                return fresh
+            if fresh.value.revision != expected:
+                return Err(Error("STALE_REVISION"))
+            return Ok(None)
+
+        built = index_result.value.build(
+            revision=view.revision,
+            generation=view.generation,
+            units=view.units,
+            coverage=view.coverage,
+            tags_by_note={meta.note_id: meta.tags for meta in view.notes},
+            rebuild=bool(args.rebuild),
+            revalidate=revalidate,
+        )
+        if isinstance(built, Err):
+            if built.error.code in {"BUSY", "RECOVERY_REQUIRED", "STALE_REVISION", "INVALID_ARGUMENT", "UNSAFE_PATH"}:
+                sink.emit("retrieval_index_unavailable", "warning", operation="index", error_code=built.error.code)
+            return _finish_error(command, args, built.error, str(request_id), sink)
+        summary = built.value
+        result = {
+            "generation": summary.generation,
+            "revision": summary.revision,
+            "backend": summary.backend,
+            "added": summary.added,
+            "updated": summary.updated,
+            "removed": summary.removed,
+            "unchanged": summary.unchanged,
+            "units": summary.units,
+            "rebuilt": summary.rebuilt,
+            "partial": summary.coverage.partial,
+            "coverage_reasons": list(summary.coverage.reasons),
+            "elapsed_ms": summary.elapsed_ms,
+            "dense": "OFF" if args.dense == "off" else "NOT TESTED",
+        }
+        if args.dense == "local":
+            sink.emit("semantic_fallback", "warning", operation="index", count=1)
+        checked = session.validate_root()
+        if isinstance(checked, Err):
+            return _finish_error(command, args, checked.error, str(request_id), sink)
+        if verbose:
+            sink.emit(
+                "retrieval_index_published",
+                "info",
+                operation="index",
+                count=summary.units,
+                elapsed_ms=summary.elapsed_ms,
+            )
+        if args.json:
+            _print_json(
+                {
+                    "schema_version": 1,
+                    "ok": True,
+                    "command": command,
+                    "result": result,
+                    "error": None,
+                }
+            )
+        else:
+            for key, value in result.items():
+                print(f"{key}: {json.dumps(value, ensure_ascii=False, sort_keys=True)}")
+        return 0
+    finally:
+        session.close()
+
+
+def _dense_source(paths: object, view: RetrievalSnapshot) -> object | None:
+    """Compose dense retrieval only when a qualified profile and vectors exist.
+
+    No model runtime ships in this slice, so the honest default is ``None`` and the caller
+    reports ``SEMANTIC_UNAVAILABLE``. A fake provider is exercised in tests.
+    """
+
+    return None
+
+
+def _run_search(args: argparse.Namespace) -> int:
+    command = "search"
+    clock = SystemClock()
+    request_id = SystemIdFactory().new()
+    verbose = bool(args.verbose)
+    configure_logging(sys.stderr, verbose=verbose)
+    sink = DiagnosticSink(sys.stderr, clock, request_id)
+    started = time.monotonic()
+    resolved = _resolve_root(args)
+    if isinstance(resolved, Err):
+        return _finish_error(command, args, resolved.error, str(request_id), sink)
+    root, paths, settings = resolved.value
+    note = None
+    if args.note is not None:
+        try:
+            note = NoteId.parse(args.note.lower())
+        except ValueError:
+            return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+    origin = None
+    if args.origin is not None:
+        try:
+            origin = NoteId.parse(args.origin.lower())
+        except ValueError:
+            return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+    relative = None
+    if args.path is not None:
+        try:
+            relative = VaultRelativePath(args.path)
+        except ValueError:
+            return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+    try:
+        options = SearchOptions(
+            query=args.query,
+            limit=args.limit,
+            level=_RETRIEVAL_LEVELS[args.level],
+            note=note,
+            path=relative,
+            source_id=args.source,
+            heading=args.heading,
+            tag=args.tag,
+            origin=origin,
+            graph=bool(args.graph),
+            dense=args.dense,
+            dense_variant=args.dense_variant,
+            context_tokens=args.context_tokens,
+        )
+    except ValueError:
+        return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+    session = compose_knowledge_reader(root)
+    opened = session.open()
+    if isinstance(opened, Err):
+        return _finish_error(command, args, opened.error, str(request_id), sink)
+    try:
+        rules = _knowledge_rules(settings)
+        scanned = session.scan(rules)
+        if isinstance(scanned, Err):
+            return _finish_error(command, args, scanned.error, str(request_id), sink)
+        snapshot = load_knowledge_snapshot(
+            scanned.value, session, compose_parser(), session=session, rules=rules, retrieval=True
+        )
+        if isinstance(snapshot, Err):
+            return _finish_error(command, args, snapshot.error, str(request_id), sink)
+        view_result = build_retrieval_snapshot(snapshot.value)
+        if isinstance(view_result, Err):
+            return _finish_error(command, args, view_result.error, str(request_id), sink)
+        view = view_result.value
+        if verbose:
+            sink.emit("retrieval_snapshot_ready", "debug", operation="search", count=len(view.units))
+        index_result = compose_retrieval_index(paths, root)
+        if isinstance(index_result, Err):
+            return _finish_error(command, args, index_result.error, str(request_id), sink)
+        index = index_result.value
+        dense = _dense_source(paths, view) if args.dense == "local" else None
+        queries = RetrievalQueries(
+            view,
+            index,
+            graph=_graph_for(snapshot.value),
+            context=BudgetedContextBuilder(view),
+            dense=dense,  # type: ignore[arg-type]
+        )
+        request = RetrievalRequest(
+            query=args.query,
+            limit=args.limit,
+            at=view.revision,
+            level=_RETRIEVAL_LEVELS[args.level],
+        )
+        response = queries.search(request, options)
+        if isinstance(response, Err):
+            if response.error.code == "NOT_FOUND":
+                print(
+                    "FAILED (NOT_FOUND): build the local index first with `kb index build --vault ...`",
+                    file=sys.stderr,
+                )
+            return _finish_error(command, args, response.error, str(request_id), sink)
+        state = response.value
+        checked = session.validate_root()
+        if isinstance(checked, Err):
+            return _finish_error(command, args, checked.error, str(request_id), sink)
+        if verbose:
+            sink.emit(
+                "retrieval_level_selected",
+                "debug",
+                operation="search",
+                count=1,
+            )
+            if state.context is not None:
+                sink.emit("context_selected", "debug", operation="search", count=len(state.context.records))
+            sink.emit(
+                "retrieval_completed",
+                "info",
+                operation="search",
+                count=len(state.hits),
+                elapsed_ms=int((time.monotonic() - started) * 1000),
+            )
+        if args.json:
+            _print_json(
+                {
+                    "schema_version": 1,
+                    "ok": True,
+                    "command": command,
+                    "result": _search_payload(view, state),
+                    "error": None,
+                }
+            )
+        else:
+            _print_search_text(view, state)
+        return 0
+    finally:
+        session.close()
+
+
+def _run_graph(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    if args.graph_command != "path":
+        parser.error("graph requires a subcommand")
+    command = "graph_path"
+    clock = SystemClock()
+    request_id = SystemIdFactory().new()
+    verbose = bool(args.verbose)
+    configure_logging(sys.stderr, verbose=verbose)
+    sink = DiagnosticSink(sys.stderr, clock, request_id)
+    from knot_base.domain.knowledge import RELATION_KINDS
+
+    if any(kind not in RELATION_KINDS for kind in args.kinds):
+        return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+    source = _parse_endpoint(args.from_endpoint)
+    target = _parse_endpoint(args.to_endpoint)
+    if source is None or target is None:
+        return _finish_error(command, args, Error("NOT_FOUND"), str(request_id), sink)
+    resolved = _resolve_root(args)
+    if isinstance(resolved, Err):
+        return _finish_error(command, args, resolved.error, str(request_id), sink)
+    root, _paths, settings = resolved.value
+    session = compose_knowledge_reader(root)
+    opened = session.open()
+    if isinstance(opened, Err):
+        return _finish_error(command, args, opened.error, str(request_id), sink)
+    try:
+        rules = _knowledge_rules(settings)
+        scanned = session.scan(rules)
+        if isinstance(scanned, Err):
+            return _finish_error(command, args, scanned.error, str(request_id), sink)
+        snapshot = load_knowledge_snapshot(scanned.value, session, compose_parser(), session=session, rules=rules)
+        if isinstance(snapshot, Err):
+            return _finish_error(command, args, snapshot.error, str(request_id), sink)
+        graph = _graph_for(snapshot.value)
+        outcome = bounded_path(
+            graph,
+            source,
+            target,
+            Revision(snapshot.value.revision.value),
+            kinds=tuple(args.kinds),
+            direction=args.direction,
+            max_depth=max(0, min(4, args.max_hops)),
+            as_of=args.as_of,
+        )
+        if isinstance(outcome, Err):
+            return _finish_error(command, args, outcome.error, str(request_id), sink)
+        checked = session.validate_root()
+        if isinstance(checked, Err):
+            return _finish_error(command, args, checked.error, str(request_id), sink)
+        result = _path_payload(outcome.value)
+        if verbose:
+            sink.emit("retrieval_graph_query", "debug", operation="graph", count=outcome.value.scanned_edges)
+            if outcome.value.state in {"budget_exhausted", "incomplete_snapshot"}:
+                sink.emit("knowledge_query_incomplete", "warning", operation="graph", count=1)
+        if args.json:
+            _print_json(
+                {
+                    "schema_version": 1,
+                    "ok": True,
+                    "command": command,
+                    "result": result,
+                    "error": None,
+                }
+            )
+        else:
+            for key, value in result.items():
+                print(f"{key}: {json.dumps(value, ensure_ascii=False, sort_keys=True)}")
+        return 0
+    finally:
+        session.close()
+
+
 def _run_knowledge(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     command = args.knowledge_command
     if command is None:
@@ -1642,6 +2158,14 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         return _run_source(args, parser)
     if args.command == "knowledge":
         return _run_knowledge(args, parser)
+    if args.command == "index":
+        if args.index_command == "build":
+            return _run_index_build(args)
+        parser.error("index requires a subcommand")
+    if args.command == "search":
+        return _run_search(args)
+    if args.command == "graph":
+        return _run_graph(args, parser)
     parser.error(f"unknown command: {args.command}")
 
 

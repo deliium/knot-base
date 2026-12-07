@@ -21,7 +21,8 @@ over the same application services. There is no separate visual editor or web ap
 - **Dependency admission:** `requirements/platforms.json`, flat hash locks and an
   SPDX license ledger; `tools/check_dependencies.py`; offline wheelhouse.
 - **Storage:** canonical Obsidian Markdown/YAML vault in Git; XDG local rebuildable
-  runtime. SQLite/FTS5 remains blocked by the public-domain/OSI policy conflict.
+  runtime. Official SQLite/FTS5 is admitted as verified public-domain software (ADR 0009);
+  no package is added to the wheel closure.
 - **v1-02:** read-only inventory, lossless Obsidian IR, `DocumentTree` manifests, link and
   asset reports, inert UUID drafts, content-addressed source staging and
   Markdown/HTML/text import. PDF/DOCX is `UNAVAILABLE` pending the qualification gate.
@@ -48,7 +49,8 @@ ci/                 offline Linux runner and systemd templates
 
 Current: `kb --help`, `kb version`, `kb doctor [--vault ABSOLUTE_PATH] [--json]
 [--verbose]`, `kb vault inspect|parse|structure|ids`, `kb source import`,
-`kb knowledge lint|resolve|path|neighbors|candidates|provenance|export|check-import`.
+`kb knowledge lint|resolve|path|neighbors|candidates|provenance|export|check-import`,
+`kb index build`, `kb search`, `kb graph path`.
 
 The foundation also ships HHKR contracts (canonical note versus derived structural
 node, `DocumentTree`, derived index fingerprints, grounded retrieval results, context

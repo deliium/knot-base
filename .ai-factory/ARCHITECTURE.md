@@ -83,9 +83,23 @@ v1-04. See `docs/adr/0006-hierarchical-retrieval-contracts.md`.
 `knowledge_graph.py` define notes, claims, typed relations, evidence anchors, decisions,
 temporal context and bounded graph contracts. `application/knowledge_snapshot.py`
 validates a coherent read model; `adapters/knowledge_reader.py` pins one vault root;
-`adapters/knowledge_graph.py` is a read-only in-memory BFS graph.
+`adapters/knowledge_graph.py` is a read-only in-memory BFS graph with bounded expansion.
 `application/knowledge_queries.py` resolves entities, inspects inert candidates and
 re-reads explicit excerpts. `kb knowledge ...` composes only read capabilities and never
 receives a writer, review gateway or network provider. SQLite/FTS5 remains `NOT_ADOPTED`;
 v1-06 owns any durable index lifecycle. See `docs/knowledge-model.md` and
 `docs/adr/0008-portable-knowledge-graph.md`.
+
+## v1-04 hybrid retrieval
+
+`application/retrieval_snapshot.py` freezes a retrieval view over verified note bytes,
+v1-02 trees, evidence checks and asset hashes. `domain/retrieval_index.py` and
+`domain/search_tokens.py` define storage-neutral units, options and deterministic
+tokenization. `adapters/retrieval_fts.py` owns the rebuildable SQLite FTS5 index under XDG
+data (ADR 0009) with generation publication, `flock` and atomic rebuilds.
+`application/retrieval_queries.py` fuses identity/lexical/surface/structural/suffix feeds,
+optionally expands confirmed graph neighbours and returns grounded L0/L1 citations.
+`application/context_builder.py` renders strictly budgeted context.
+`adapters/vector_store.py` and `local_embeddings.py` implement the optional dense
+contract; no weights ship and `--dense local` reports `SEMANTIC_UNAVAILABLE` by default.
+Retrieval receives no vault writer, review gateway or network client.

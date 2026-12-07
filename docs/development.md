@@ -165,6 +165,21 @@ to the vault or XDG. The offline demo is `bash ci/check-v1-03.sh`. See
 `docs/knowledge-model.md` for schema-v2 records, evidence trust boundaries and the
 storage-neutral row contract.
 
+## v1-04 retrieval commands
+
+```text
+kb index build --vault ABS [--rebuild] [--dense off|local] [--json]
+kb search QUERY --vault ABS [--level l0|l1|l2|l3] [--limit N] [--graph] [--json]
+kb graph path --from ENDPOINT --to ENDPOINT --vault ABS [--max-hops N] [--json]
+```
+
+`kb index build` alone writes derived state, under
+`XDG_DATA_HOME/knot-base/retrieval/`; the vault is never modified. `kb search` and
+`kb graph path` are read-only. The offline demo is `bash ci/check-v1-04.sh`; benchmarks
+run with `.venv/bin/python tools/benchmark_retrieval.py --strategies lexical,l1,l1-graph`.
+SQLite/FTS5 is an admitted public-domain component (ADR 0009); `doctor` must report
+`fts5: ok`. Dense model artifacts remain operator-provisioned and `NOT TESTED` by default.
+
 ## v1-02 commands and cache layout
 
 Read-only commands:

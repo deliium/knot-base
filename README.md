@@ -28,6 +28,10 @@ kb knowledge candidates ENDPOINT [--proposal-stdin] --vault ABSOLUTE_PATH [--jso
 kb knowledge provenance EVIDENCE_UUID [--excerpt] --vault ABSOLUTE_PATH [--json]
 kb knowledge export --vault ABSOLUTE_PATH
 kb knowledge check-import --vault ABSOLUTE_PATH [--json] < envelope.json
+kb index build --vault ABSOLUTE_PATH [--rebuild] [--dense off|local] [--json]
+kb search QUERY --vault ABSOLUTE_PATH [--level l0|l1|l2|l3] [--limit N] [--graph]
+          [--note UUID] [--path REL] [--tag TAG] [--context-tokens N] [--json]
+kb graph path --from ENDPOINT --to ENDPOINT --vault ABSOLUTE_PATH [--max-hops N] [--json]
 ```
 
 All `vault` and `source` commands are read-only with respect to the vault. Structural
@@ -40,9 +44,15 @@ rebuild a bounded in-memory graph and print confirmed paths or inert candidates.
 contains sensitive vault data; `check-import` never writes. See
 [`docs/knowledge-model.md`](docs/knowledge-model.md).
 
+`kb index build` writes only a rebuildable SQLite FTS5 index under
+`XDG_DATA_HOME/knot-base/retrieval/`. `kb search` returns grounded note spans and a
+strictly budgeted, cited context; `kb graph path` reads the confirmed graph and works
+without any lexical index. Search text, snippets and paths never appear in stderr logs.
+See [`docs/retrieval.md`](docs/retrieval.md).
+
 - `kb doctor` is read-only. It inspects Python/Linux prerequisites, XDG paths, local
   configuration, vault selection and optional capabilities. It never scans notes,
-  opens a socket, uses SQLite or creates directories.
+  opens a socket or creates directories. The FTS5 check uses an in-memory virtual table.
 - `--json` emits exactly one UTF-8 object:
   `{"schema_version":1,"ok":bool,"checks":[...],"error":null|Error}`.
 - Logs go to stderr. Default output contains no vault paths, prompts, secrets or source
@@ -128,6 +138,8 @@ git symbolic-ref --short HEAD   # must print: main
 - [`docs/development.md`](docs/development.md) — contributor workflow
 - [`docs/vault-format.md`](docs/vault-format.md) — canonical vs local data
 - [`docs/knowledge-model.md`](docs/knowledge-model.md) — notes, claims, typed graph and provenance
+- [`docs/retrieval.md`](docs/retrieval.md) — offline hybrid search, citation and context rules
+- [`docs/v1-03-v1-04-handoff.md`](docs/v1-03-v1-04-handoff.md) — predecessor verification
 - [`docs/examples/`](docs/examples/) — example local configuration
 
 ## License

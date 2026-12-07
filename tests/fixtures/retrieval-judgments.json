@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "methodology": "Small synthetic corpus. Judgments bind canonical note UUIDs, not display ranks. Supportive context is labelled separately from hit relevance.",
+  "cases": [
+    {
+      "id": "kv-title",
+      "vault": "knowledge-vault",
+      "query": "Measurement overview",
+      "relevant": ["20000000-0000-4000-8000-000000000001"],
+      "supportive_context": ["Measurement overview"]
+    },
+    {
+      "id": "kv-alias",
+      "vault": "knowledge-vault",
+      "query": "Measurement atlas",
+      "relevant": ["20000000-0000-4000-8000-000000000001"]
+    },
+    {
+      "id": "kv-exact-uuid",
+      "vault": "knowledge-vault",
+      "query": "20000000-0000-4000-8000-000000000002",
+      "relevant": ["20000000-0000-4000-8000-000000000002"]
+    },
+    {
+      "id": "kv-concept",
+      "vault": "knowledge-vault",
+      "query": "measurement principle",
+      "relevant": ["20000000-0000-4000-8000-000000000002"]
+    },
+    {
+      "id": "kv-no-evidence",
+      "vault": "knowledge-vault",
+      "query": "zzzz-no-such-token",
+      "relevant": []
+    },
+    {
+      "id": "rv-ru-inflection",
+      "vault": "rich-vault",
+      "query": "калибровки",
+      "relevant": ["22222222-2222-4222-8222-222222222222"],
+      "supportive_context": ["Калибровка"]
+    },
+    {
+      "id": "rv-english-alias",
+      "vault": "rich-vault",
+      "query": "Bilingual atlas",
+      "relevant": ["11111111-1111-4111-8111-111111111111"]
+    },
+    {
+      "id": "rv-table-cell",
+      "vault": "rich-vault",
+      "query": "Barometer",
+      "relevant": ["22222222-2222-4222-8222-222222222222"]
+    },
+    {
+      "id": "rv-code-block",
+      "vault": "rich-vault",
+      "query": "mermaid",
+      "relevant": ["11111111-1111-4111-8111-111111111111"]
+    },
+    {
+      "id": "rv-crlf-table",
+      "vault": "rich-vault",
+      "query": "CRLF note",
+      "relevant": ["33333333-3333-4333-8333-333333333333"]
+    },
+    {
+      "id": "rv-no-evidence",
+      "vault": "rich-vault",
+      "query": "zzzz-no-such-token",
+      "relevant": []
+    }
+  ]
+}
