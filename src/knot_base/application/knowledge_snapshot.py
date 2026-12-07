@@ -44,6 +44,7 @@ from knot_base.domain.limits import (
     MAX_KNOWLEDGE_IR_ITEMS,
     MAX_KNOWLEDGE_NOTES,
     MAX_NOTE_BYTES,
+    MAX_SOURCE_BYTES,
 )
 from knot_base.domain.links import (
     LinkContext,
@@ -112,6 +113,13 @@ class KnowledgeSnapshot:
     link_context: LinkContext | None = None
     identity_by_path: tuple[tuple[VaultRelativePath, NoteId], ...] = ()
     note_paths: tuple[tuple[NoteId, VaultRelativePath], ...] = ()
+    # Opt-in retrieval projection. The default knowledge API keeps no raw payloads.
+    retrieval_ready: bool = False
+    note_bytes: tuple[tuple[NoteId, bytes], ...] = ()
+    trees: tuple[DocumentTree, ...] = ()
+    asset_hashes: tuple[tuple[VaultRelativePath, ContentHash], ...] = ()
+    evidence_states: tuple[tuple[str, str], ...] = ()
+    source_bytes: tuple[tuple[str, bytes], ...] = ()
 
     def note(self, note_id: NoteId) -> Note | None:
         return next((item for item in self.notes if item.id == note_id), None)
@@ -604,6 +612,7 @@ def load_knowledge_snapshot(
     *,
     session: PinnedKnowledgeReadSession | None = None,
     rules: InventoryRules | None = None,
+    retrieval: bool = False,
 ) -> Result[KnowledgeSnapshot]:
     """Validate one coherent knowledge snapshot without writing anything."""
 
@@ -863,6 +872,31 @@ def load_knowledge_snapshot(
         if _manifest_entries(second.value, interchange=record_input.kind == "interchange") != manifest:
             return err("STALE_REVISION")
 
+    retrieval_bytes: tuple[tuple[NoteId, bytes], ...] = ()
+    retrieval_trees: tuple[DocumentTree, ...] = ()
+    asset_hashes: tuple[tuple[VaultRelativePath, ContentHash], ...] = ()
+    evidence_state_pairs: tuple[tuple[str, str], ...] = ()
+    source_payloads: tuple[tuple[str, bytes], ...] = ()
+    if retrieval:
+        retrieval_bytes = tuple(sorted((note.id, note_raw[note.path.value]) for note in notes))
+        retrieval_trees = tuple(sorted((trees[note.path.value] for note in notes), key=lambda tree: tree.note_id.value))
+        asset_hashes = tuple(
+            sorted(
+                (entry.path, entry.content_hash)
+                for entry in inventory.entries
+                if entry.kind in {"attachment", "original"} and entry.content_hash is not None
+            )
+        )
+        evidence_state_pairs = tuple(sorted(evidence_states.items()))
+        payloads: list[tuple[str, bytes]] = []
+        for source in sources.values():
+            if source.ref.size > MAX_SOURCE_BYTES:
+                continue
+            raw = _source_bytes(source, reader, inventory)
+            if raw is not None:
+                payloads.append((str(source.ref.id), raw))
+        source_payloads = tuple(sorted(payloads))
+
     return ok(
         KnowledgeSnapshot(
             revision=content_digest,
@@ -884,6 +918,12 @@ def load_knowledge_snapshot(
             link_context=link_context,
             identity_by_path=tuple(sorted(identity_by_path.items())),
             note_paths=tuple(sorted((note.id, note.path) for note in notes)),
+            retrieval_ready=retrieval,
+            note_bytes=retrieval_bytes,
+            trees=retrieval_trees,
+            asset_hashes=asset_hashes,
+            evidence_states=evidence_state_pairs,
+            source_bytes=source_payloads,
         )
     )
 

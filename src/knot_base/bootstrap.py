@@ -15,8 +15,10 @@ from knot_base.adapters.importers import ImporterRegistry, default_registry
 from knot_base.adapters.knowledge_reader import KnowledgeReadSession
 from knot_base.adapters.markdown_parser import ObsidianMarkdownParser
 from knot_base.adapters.note_reader import VaultNoteReader
+from knot_base.adapters.retrieval_fts import FtsRetrievalIndex
 from knot_base.adapters.source_store import LocalSourceStore
 from knot_base.adapters.vault_scan import FileSystemVaultInventoryProvider
+from knot_base.adapters.vector_store import FileVectorStore
 from knot_base.domain.records import EmbeddingModelInfo, EmbeddingRequest, LLMReply, LLMRequest, Vector
 from knot_base.domain.results import Ok, Result, err, ok
 from knot_base.ports import (
@@ -41,7 +43,7 @@ from knot_base.ports import (
     VaultInventoryProvider,
     VaultRepository,
 )
-from knot_base.runtime.paths import XdgPaths, check_isolated, validate_app_dirs
+from knot_base.runtime.paths import XdgPaths, check_isolated, identify_vault, validate_app_dirs
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +167,28 @@ def compose_data_store(paths: XdgPaths) -> Result[DerivedStore]:
         return err("UNSAFE_PATH")
     except OSError:
         return err("IO_FAILURE")
+
+
+def compose_retrieval_index(paths: XdgPaths, vault: Path) -> Result[FtsRetrievalIndex]:
+    """Bind the rebuildable FTS5 index under XDG data, never inside the vault."""
+
+    isolated = check_isolated(paths, vault)
+    if not isinstance(isolated, Ok):
+        return isolated
+    validated = validate_app_dirs(paths)
+    if not isinstance(validated, Ok):
+        return validated
+    identity = identify_vault(vault)
+    if not isinstance(identity, Ok):
+        return identity
+    try:
+        return ok(FtsRetrievalIndex(paths.data, identity.value.fingerprint))
+    except ValueError:
+        return err("INVALID_ARGUMENT")
+
+
+def compose_vector_store(paths: XdgPaths) -> FileVectorStore:
+    return FileVectorStore(paths.data)
 
 
 def compose_parser() -> ObsidianMarkdownParser:

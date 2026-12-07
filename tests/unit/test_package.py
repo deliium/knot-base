@@ -67,7 +67,7 @@ def test_invalid_command_exits_two_with_usage() -> None:
 def test_runtime_import_does_not_load_tooling_or_providers() -> None:
     code = (
         "import sys, knot_base.cli\n"
-        "forbidden = {'pytest', 'mypy', 'slipcover', 'hypothesis', 'sqlite3'}\n"
+        "forbidden = {'pytest', 'mypy', 'slipcover', 'hypothesis'}\n"
         "loaded = forbidden & set(sys.modules)\n"
         "raise SystemExit(1 if loaded else 0)\n"
     )

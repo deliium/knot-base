@@ -25,7 +25,7 @@ export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-315532800}
 export PYTHONNOUSERSITE=1
 export PIP_CONFIG_FILE=/dev/null
 export KB_EXPECT_INSTALLED=1
-export KB_EXPECT_SQLITE_ABSENT=${KB_EXPECT_SQLITE_ABSENT:-1}
+export KB_EXPECT_FTS5=${KB_EXPECT_FTS5:-1}
 unset PYTHONPATH PYTHONHOME PIP_INDEX_URL PIP_EXTRA_INDEX_URL PIP_TRUSTED_HOST
 
 python=${KB_PYTHON:-python3}
@@ -61,13 +61,22 @@ venv="$scratch/venv"
 
 bash "$root/tools/bootstrap-offline.sh" "$platform" "$wheelhouse" "$venv" --sbom "$dist/dependencies.spdx.json"
 
-if [ "$KB_EXPECT_SQLITE_ABSENT" = "1" ]; then
+if [ "$KB_EXPECT_FTS5" = "1" ]; then
   "$venv/bin/python" - <<'PY'
-import importlib.util
+import sqlite3
 import sys
 
-if importlib.util.find_spec("sqlite3") is not None:
-    print("ERROR [CI] qualified interpreter must not expose sqlite3", file=sys.stderr)
+try:
+    connection = sqlite3.connect(":memory:")
+    try:
+        connection.execute("CREATE VIRTUAL TABLE probe USING fts5(body)")
+        connection.execute("INSERT INTO probe(body) VALUES ('ok')")
+        if connection.execute("SELECT body FROM probe WHERE probe MATCH 'ok'").fetchone() != ("ok",):
+            raise RuntimeError("fts5 probe returned no row")
+    finally:
+        connection.close()
+except Exception:
+    print("ERROR [CI] qualified interpreter does not expose SQLite FTS5", file=sys.stderr)
     raise SystemExit(1)
 PY
 fi

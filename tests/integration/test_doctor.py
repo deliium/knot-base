@@ -69,7 +69,7 @@ def test_doctor_without_config_is_success_and_read_only(tmp_path: Path) -> None:
         "config": "ok",
         "vault": "skipped",
         "network": "skipped",
-        "fts5": "skipped",
+        "fts5": "ok",
     }
     assert snapshot(tmp_path) == before
 
@@ -96,7 +96,7 @@ def test_doctor_with_valid_vault_and_opt_in(tmp_path: Path) -> None:
     statuses = {check["id"]: (check["status"], check["code"]) for check in payload["checks"]}
     assert statuses["vault"] == ("ok", None)
     assert statuses["network"] == ("skipped", "NOT_AVAILABLE")
-    assert statuses["fts5"] == ("skipped", "NOT_ADOPTED")
+    assert statuses["fts5"] == ("ok", None)
     assert snapshot(tmp_path) == before
 
 

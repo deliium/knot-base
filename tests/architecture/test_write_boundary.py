@@ -23,7 +23,11 @@ ALLOWED_WRITER_HOLDERS = {
     "knot_base.bootstrap",
     "knot_base.application.workflow",
 }
-ALLOWED_DERIVED_WRITERS = {"knot_base.adapters.derived_store"}
+ALLOWED_DERIVED_WRITERS = {
+    "knot_base.adapters.derived_store",
+    "knot_base.adapters.retrieval_fts",
+    "knot_base.adapters.vector_store",
+}
 WRITE_METHODS = {
     "write_text",
     "write_bytes",

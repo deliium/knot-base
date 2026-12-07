@@ -29,10 +29,10 @@ an exception for third-party dependencies.
   and source/binary discrepancies block admission.
 - `AND` requires every term; `OR` requires one reviewed chosen term; `WITH` exceptions
   are reviewed explicitly.
-- SQLite is **not admitted**: upstream SQLite is public domain, which is not
-  OSI-approved. FTS5-dependent work is blocked until the owner records a scoped policy
-  decision or adopts a qualified alternative. The foundation `doctor` reports FTS5 as
-  `NOT_ADOPTED` and never imports SQLite.
+- SQLite/FTS5 admission was re-decided by the owner on 2026-12-08: official public-domain
+  SQLite is permitted under the revised "OSI-approved or verified public-domain" rule.
+  See ADR 0009. FTS5-dependent retrieval work is no longer blocked; no proprietary SQLite
+  extension is admitted, and additional tokenizers/models still require their own review.
 - Coverage.py is excluded because its measurement store uses SQLite. SlipCover is the
   selected coverage tool (Apache-2.0).
 - No dependency is adopted by this plan beyond the build/test toolchain; runtime

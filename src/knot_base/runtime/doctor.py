@@ -1,4 +1,8 @@
-"""Read-only doctor diagnostics. No writes, subprocesses, sockets or SQLite."""
+"""Read-only doctor diagnostics. No writes, subprocesses or sockets.
+
+SQLite/FTS5 is an admitted public-domain component (ADR 0009); the check only probes an
+in-memory virtual table to prove the local runtime actually exposes FTS5.
+"""
 
 from __future__ import annotations
 
@@ -45,6 +49,26 @@ def _finish(checks: list[CheckResult], index: int, code: str) -> DoctorReport:
     return DoctorReport(tuple(checks), err(code))
 
 
+def _fts5_check() -> CheckResult:
+    """Prove the running interpreter exposes SQLite FTS5 without writing anything."""
+
+    try:
+        import sqlite3
+
+        connection = sqlite3.connect(":memory:")
+        try:
+            connection.execute("CREATE VIRTUAL TABLE kb_fts_probe USING fts5(body)")
+            connection.execute("INSERT INTO kb_fts_probe(body) VALUES ('probe')")
+            row = connection.execute("SELECT body FROM kb_fts_probe WHERE kb_fts_probe MATCH 'probe'").fetchone()
+        finally:
+            connection.close()
+    except Exception:
+        return CheckResult("fts5", "failed", "UNAVAILABLE")
+    if not row:
+        return CheckResult("fts5", "failed", "UNAVAILABLE")
+    return CheckResult("fts5", "ok")
+
+
 def inspect(
     env: Mapping[str, str],
     home: Path,
@@ -77,7 +101,7 @@ def inspect(
     settings: Settings = settings_result.value
     checks[3] = CheckResult("config", "ok")
     checks[5] = CheckResult("network", "skipped", "DISABLED" if not settings.allow_remote else "NOT_AVAILABLE")
-    checks[6] = CheckResult("fts5", "skipped", "NOT_ADOPTED")
+    checks[6] = _fts5_check()
 
     if settings.vault_root is None:
         checks[4] = CheckResult("vault", "skipped", "NO_VAULT_SELECTED")

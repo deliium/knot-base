@@ -26,7 +26,13 @@ from knot_base.domain.identity import (
 )
 from knot_base.domain.indexes import IndexFingerprint
 from knot_base.domain.knowledge import Endpoint
-from knot_base.domain.knowledge_graph import ExpandedNode, GraphQuery, NeighborPage, PathResult
+from knot_base.domain.knowledge_graph import (
+    ExpandedNode,
+    ExpansionPage,
+    GraphQuery,
+    NeighborPage,
+    PathResult,
+)
 from knot_base.domain.markdown import MarkdownDocument
 from knot_base.domain.records import (
     AuditEvent,
@@ -54,6 +60,12 @@ from knot_base.domain.records import (
 )
 from knot_base.domain.results import Result
 from knot_base.domain.retrieval import RetrievalCandidate, RetrievalRequest, RetrievalResult
+from knot_base.domain.retrieval_index import (
+    ExternalCandidateHint,
+    IndexRowHit,
+    RetrievalExport,
+    SearchOptions,
+)
 from knot_base.domain.sources import ImportedSource
 from knot_base.domain.structure import DocumentTree
 from knot_base.domain.vault import InventoryRules, VaultInventory
@@ -128,6 +140,12 @@ class TypedKnowledgeGraph(Protocol):
     def path(self, source: Endpoint, target: Endpoint, query: GraphQuery) -> Result[PathResult]: ...
 
 
+class BoundedKnowledgeGraph(TypedKnowledgeGraph, Protocol):
+    """Typed graph that reports truncation for bounded expansion."""
+
+    def expand_bounded(self, endpoint: Endpoint, query: GraphQuery) -> Result[ExpansionPage]: ...
+
+
 class StructuralIndex(Protocol):
     """Derived, rebuildable document-tree store."""
 
@@ -164,6 +182,19 @@ class RetrievalStrategy(Protocol):
     """HHKR facade. L0/L1 must work without a generative model."""
 
     def retrieve(self, request: RetrievalRequest) -> Result[RetrievalResult]: ...
+
+
+class RetrievalIndexReader(Protocol):
+    """Read-only derived lexical/structural index view."""
+
+    def generation(self) -> Result[str]: ...
+    def search(self, generation: str, options: SearchOptions) -> Result[tuple[IndexRowHit, ...]]: ...
+
+
+class QmdCandidateProvider(Protocol):
+    """Candidate-only external ranker seam. Hints are never citations."""
+
+    def rank(self, request: RetrievalRequest, export: RetrievalExport) -> Result[tuple[ExternalCandidateHint, ...]]: ...
 
 
 class ContextBuilder(Protocol):
@@ -226,6 +257,7 @@ class AuditStore(Protocol):
 __all__ = [
     "ApprovalGateway",
     "AuditStore",
+    "BoundedKnowledgeGraph",
     "CacheStore",
     "ChangeApplier",
     "ContextBuilder",
@@ -245,6 +277,8 @@ __all__ = [
     "LocalEmbeddingProvider",
     "PermitVerifier",
     "ProposalStore",
+    "QmdCandidateProvider",
+    "RetrievalIndexReader",
     "RetrievalProvider",
     "RetrievalStrategy",
     "ReviewGateway",

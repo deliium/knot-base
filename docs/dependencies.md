@@ -7,7 +7,9 @@ hash-pinned artifact closure. This document is the human rationale; the machine 
 ## Policy summary
 
 - Runtime project dependencies are **empty** in the foundation. The Python standard
-  library (`venv`, `argparse`, `tomllib`, `hashlib`, `logging`, byte I/O) is the runtime.
+  library (`venv`, `argparse`, `tomllib`, `hashlib`, `logging`, `sqlite3`, byte I/O) is
+  the runtime. Official SQLite/FTS5 is admitted as verified public-domain software under
+  ADR 0009; no package is added to the wheel closure.
 - Build and development tools are pinned by version and SHA-256 per platform in
   `requirements/locks/<platform>.txt`; one reviewed record per artifact lives in
   `requirements/licensing/<platform>.json`.
@@ -47,17 +49,21 @@ First-party `LICENSE` is **CC0-1.0**, a public dedication that is not OSI-approv
 is a project-release question, not permission to admit non-OSI dependencies. No public
 release claiming OSI licensing occurs in this plan.
 
-## SQLite / FTS5 blocker
+## SQLite / FTS5 admission
 
-Upstream SQLite is public domain, which is not an OSI-approved license. The requested
-SQLite FTS5 runtime and an OSI-only policy therefore cannot both be satisfied by
-upstream SQLite under the current terms. **SQLite and FTS5 remain unadopted.** The
-foundation `doctor` reports `fts5` as `skipped`/`NOT_ADOPTED` and never imports
-`sqlite3`. Plans 06/08 may not implement SQLite-dependent work until the owner records
-a narrowly scoped policy change, identifies a qualified FTS5-compatible distribution,
-or chooses a qualified alternative. Retrieval contracts stay storage-independent.
-`coverage.py` is excluded because its measurement store uses SQLite; SlipCover
-(Apache-2.0) is the coverage tool.
+Official SQLite and its bundled FTS5 implementation are **public domain**, not
+OSI-licensed. The owner revised the dependency rule on 2026-12-08 to admit
+"OSI-approved open-source software **or independently verified public-domain software**";
+see ADR 0009. `doctor` performs an in-memory FTS5 probe and reports `fts5: ok`, or
+`failed/UNAVAILABLE` with an actionable environment requirement. The runtime uses only
+Python's standard-library `sqlite3`; no proprietary extension is loaded.
+
+This admission does not cover tokenizers, morphological analysers, embedding models,
+native inference runtimes or hosted databases. Each still requires exact artifacts,
+licence review, hashes and offline evidence. Russian suffix matching in the retrieval
+index is a documented heuristic, not full morphology.
+
+`coverage.py` remains excluded; SlipCover (Apache-2.0) is the selected coverage tool.
 
 ## Platform profile: linux-x86_64-cpython312
 

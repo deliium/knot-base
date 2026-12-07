@@ -135,24 +135,12 @@ def test_installed_wheel_is_clean_offline_and_uses_the_entry_point(tmp_path: Pat
             "assert importlib.util.find_spec('pytest') is None; "
             "assert importlib.util.find_spec('slipcover') is None; "
             "assert importlib.util.find_spec('tests') is None; "
-            "import knot_base.cli; "
-            "assert 'sqlite3' not in sys.modules",
+            "import knot_base.cli",
         ],
         cwd=scratch,
         env=env,
     )
     assert no_dev.returncode == 0, no_dev.stderr
-
-    blocker = scratch / "block"
-    blocker.mkdir()
-    (blocker / "sqlite3.py").write_text("raise RuntimeError('sqlite3 must not be imported')\n", encoding="utf-8")
-    blocked = run(
-        [str(kb), "doctor", "--json"],
-        cwd=scratch,
-        env=installed_env(home, blocker),
-    )
-    assert blocked.returncode == 0, blocked.stderr
-    assert json.loads(blocked.stdout)["ok"] is True
 
     check = run([str(python), "-m", "pip", "check"], cwd=scratch, env=env)
     assert check.returncode == 0, check.stdout + check.stderr
@@ -178,9 +166,15 @@ def test_pytest_process_uses_the_installed_package_in_ci() -> None:
     assert not module.is_relative_to(ROOT), module
 
 
-def test_qualified_run_has_no_sqlite_when_required() -> None:
-    if os.environ.get("KB_EXPECT_SQLITE_ABSENT") != "1":
-        pytest.skip("qualified no-SQLite interpreter only")
-    import importlib.util
+def test_qualified_run_exposes_sqlite_fts5() -> None:
+    if os.environ.get("KB_EXPECT_FTS5") != "1":
+        pytest.skip("qualified FTS5 runtime profile only")
+    import sqlite3
 
-    assert importlib.util.find_spec("sqlite3") is None
+    connection = sqlite3.connect(":memory:")
+    try:
+        connection.execute("CREATE VIRTUAL TABLE probe USING fts5(body)")
+        connection.execute("INSERT INTO probe(body) VALUES ('ok')")
+        assert connection.execute("SELECT body FROM probe WHERE probe MATCH 'ok'").fetchone() == ("ok",)
+    finally:
+        connection.close()

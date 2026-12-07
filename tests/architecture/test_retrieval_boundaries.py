@@ -33,6 +33,15 @@ NEW_DOMAIN_MODULES = (
     "frontmatter_edit.py",
     "markdown_scanner.py",
     "inline.py",
+    "search_tokens.py",
+    "retrieval_index.py",
+    "knowledge.py",
+    "knowledge_graph.py",
+    "provenance.py",
+    "tree_builder.py",
+    "segmentation.py",
+    "manifest.py",
+    "links.py",
 )
 WRITER_CAPABILITIES = {"ChangeApplier", "ApprovalGateway", "ApplyPermit"}
 

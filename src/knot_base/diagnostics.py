@@ -28,6 +28,14 @@ SAFE_EVENTS = frozenset(
         "knowledge_graph_query",
         "knowledge_query_incomplete",
         "knowledge_command_completed",
+        "retrieval_snapshot_ready",
+        "retrieval_index_published",
+        "retrieval_index_unavailable",
+        "retrieval_completed",
+        "retrieval_level_selected",
+        "retrieval_graph_query",
+        "context_selected",
+        "semantic_fallback",
     }
 )
 SAFE_OPERATIONS = frozenset(
@@ -46,6 +54,7 @@ SAFE_OPERATIONS = frozenset(
         "vault_ids",
         "source_import",
         "knowledge",
+        "graph",
         "none",
     }
 )
