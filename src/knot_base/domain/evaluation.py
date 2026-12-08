@@ -679,3 +679,142 @@ __all__ = [
     "subset_digest",
     "subset_projection",
 ]
+
+
+CompilerAction = Literal["CREATE", "ENRICH", "LINK", "RECONCILE", "SKIP", "ARCHIVE"]
+COMPILER_ACTIONS: frozenset[str] = frozenset({"CREATE", "ENRICH", "LINK", "RECONCILE", "SKIP", "ARCHIVE"})
+CompilerElementKind = Literal["table", "image", "code", "formula", "diagram", "citation", "number", "block"]
+COMPILER_ELEMENT_KINDS: frozenset[str] = frozenset(
+    {"table", "image", "code", "formula", "diagram", "citation", "number", "block"}
+)
+ElementDisposition = Literal["active", "relocated", "retained_archive", "missing", "unresolved"]
+_RETAINED_DISPOSITIONS: frozenset[str] = frozenset({"active", "relocated", "retained_archive"})
+
+
+@dataclass(frozen=True, slots=True)
+class RequiredSlice:
+    kind: str
+    note_id: str
+    content_sha256: str
+    start_byte: int
+    end_byte: int
+
+    def __post_init__(self) -> None:
+        if self.kind not in COMPILER_ELEMENT_KINDS:
+            raise ValueError("unsupported compiler element kind")
+        try:
+            NoteId.parse(self.note_id)
+        except ValueError as exc:
+            raise ValueError("required slice note_id must be canonical lowercase UUIDv4") from exc
+        _require_hash(self.content_sha256, field_name="required slice hash")
+        if self.start_byte < 0 or self.end_byte <= self.start_byte:
+            raise ValueError("required slice must be a nonempty forward range")
+
+
+@dataclass(frozen=True, slots=True)
+class ProtectedLiteral:
+    value: str
+    unit: str = ""
+    version: str = ""
+
+    def __post_init__(self) -> None:
+        _require_text(self.value, field_name="protected literal value")
+
+
+@dataclass(frozen=True, slots=True)
+class CompilerJudgmentV1:
+    case_id: str
+    note_id: str
+    source_sha256: str
+    expected_actions: tuple[str, ...]
+    required_slices: tuple[RequiredSlice, ...]
+    protected_literals: tuple[ProtectedLiteral, ...] = ()
+    expected_assets: tuple[tuple[str, str], ...] = ()
+    expected_relations: tuple[tuple[str, str, str], ...] = ()
+    allowed_duplicates: int = 0
+
+    def __post_init__(self) -> None:
+        _require_text(self.case_id, field_name="case_id")
+        try:
+            NoteId.parse(self.note_id)
+        except ValueError as exc:
+            raise ValueError("compiler judgment note_id must be canonical lowercase UUIDv4") from exc
+        _require_hash(self.source_sha256, field_name="source hash")
+        if not self.expected_actions or any(action not in COMPILER_ACTIONS for action in self.expected_actions):
+            raise ValueError("compiler judgment requires known expected actions")
+        for relative, digest in self.expected_assets:
+            _require_text(relative, field_name="expected asset path")
+            _require_hash(digest, field_name="expected asset hash")
+        for source, target, kind in self.expected_relations:
+            NoteId.parse(source)
+            NoteId.parse(target)
+            _require_text(kind, field_name="expected relation kind")
+        if self.allowed_duplicates < 0:
+            raise ValueError("allowed_duplicates must be nonnegative")
+
+
+@dataclass(frozen=True, slots=True)
+class ObservedElement:
+    kind: str
+    note_id: str
+    content_sha256: str
+    disposition: str
+    start_byte: int = 0
+    end_byte: int = 1
+
+    def __post_init__(self) -> None:
+        if self.kind not in COMPILER_ELEMENT_KINDS:
+            raise ValueError("unsupported observed element kind")
+        if self.disposition not in {"active", "relocated", "retained_archive", "missing", "unresolved"}:
+            raise ValueError("unsupported observed disposition")
+        try:
+            NoteId.parse(self.note_id)
+        except ValueError as exc:
+            raise ValueError("observed element note_id must be canonical lowercase UUIDv4") from exc
+        _require_hash(self.content_sha256, field_name="observed element hash")
+
+
+@dataclass(frozen=True, slots=True)
+class CompilerObservationV1:
+    case_id: str
+    snapshot_digest: str
+    actions: tuple[str, ...]
+    elements: tuple[ObservedElement, ...]
+    text_by_note: tuple[tuple[str, bytes], ...] = ()
+    assets: tuple[tuple[str, str, bool], ...] = ()
+    relations: tuple[tuple[str, str, str], ...] = ()
+    introduced_duplicates: int = 0
+    unsupported_claims: int = 0
+
+    def __post_init__(self) -> None:
+        _require_text(self.case_id, field_name="observation case_id")
+        _require_hash(self.snapshot_digest, field_name="observation snapshot digest")
+        if any(action not in COMPILER_ACTIONS for action in self.actions):
+            raise ValueError("observation action is unsupported")
+        if self.introduced_duplicates < 0 or self.unsupported_claims < 0:
+            raise ValueError("observation counters must be nonnegative")
+        for note_id, _payload in self.text_by_note:
+            NoteId.parse(note_id)
+
+
+@dataclass(frozen=True, slots=True)
+class CompilerScoreReport:
+    case_id: str
+    outcome: str
+    required: int
+    retained: int
+    relocated: int
+    archived: int
+    missing: int
+    corrupt: int
+    unresolved_attachment: int
+    table_retained: bool
+    image_retained: bool
+    action_match: bool
+    action_matrix: dict[str, int]
+    duplicates_introduced: int
+    duplicates_allowed: int
+    false_links: int
+    relation_precision: MetricResult
+    unsupported_claims: int
+    falsified_literals: int
