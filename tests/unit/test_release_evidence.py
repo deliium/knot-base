@@ -37,13 +37,15 @@ def _artifact_set(tmp_path: Path) -> dict[str, Path]:
     return {"archive": archive, "wheel": wheel, "sdist": sdist, "package": package, "spdx": spdx, "manifest": manifest}
 
 
-def _eval_files(tmp_path: Path, artifacts: dict[str, Path], *, outcome: str = "PASS") -> tuple[Path, Path]:
+def _eval_files(
+    tmp_path: Path, artifacts: dict[str, Path], *, outcome: str = "PASS", run_id: str = "run-001"
+) -> tuple[Path, Path]:
     package_digest = evidence.installed_package_digest(artifacts["package"])
     report = {
         "schema_version": 1,
         "result": {
             "schema_version": 1,
-            "run_id": "run-001",
+            "run_id": run_id,
             "outcome": outcome,
             "network": "offline",
             "build": {"package_digest": package_digest},
@@ -57,7 +59,7 @@ def _eval_files(tmp_path: Path, artifacts: dict[str, Path], *, outcome: str = "P
         "wheel_sha256": hashlib.sha256(WHEEL_BYTES).hexdigest(),
         "package_digest": package_digest,
         "corpus_manifest_sha256": hashlib.sha256((artifacts["manifest"]).read_bytes()).hexdigest(),
-        "run_id": "run-001",
+        "run_id": run_id,
         "outcome": outcome,
     }
     evidence_path = _write(tmp_path / "eval-evidence.json", json.dumps(evidence_payload).encode())
@@ -74,9 +76,10 @@ def _build(
     host_family: str = "arch",
     host_profile: str = "linux-x86_64-cpython312",
     gates: list[evidence.Gate] | None = None,
+    run_id: str = "run-001",
 ) -> evidence.QualificationEnvelopeV1:
     artifacts = _artifact_set(tmp_path)
-    eval_evidence, eval_report = _eval_files(tmp_path, artifacts)
+    eval_evidence, eval_report = _eval_files(tmp_path, artifacts, run_id=run_id)
     return evidence.build_envelope(
         source_sha=SOURCE_SHA,
         source_archive=artifacts["archive"],
@@ -199,3 +202,13 @@ def test_envelope_payload_carries_no_machine_paths_or_secrets(tmp_path: Path) ->
     assert "/home/" not in text
     assert "token" not in text.lower()
     assert "password" not in text.lower()
+
+
+def test_same_family_repeated_runs_are_independently_addressable(tmp_path: Path) -> None:
+    root = tmp_path / "evidence"
+    first = _build(tmp_path / "a", host_family="debian", host_profile="debian-12-x86_64-cpython312", run_id="run-001")
+    second = _build(tmp_path / "b", host_family="debian", host_profile="debian-12-x86_64-cpython312", run_id="run-002")
+    first_path = evidence.write_envelope(first, root)
+    second_path = evidence.write_envelope(second, root)
+    assert first_path != second_path
+    assert first_path.is_file() and second_path.is_file()

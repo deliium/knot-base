@@ -150,3 +150,48 @@ def test_untyped_put_is_refused_and_typed_hit_is_readable(tmp_path: Path) -> Non
     assert store.get_typed(inputs) == Ok(None)
     assert isinstance(store.put_typed(inputs, payload), Ok)
     assert store.get_typed(inputs) == Ok(payload)
+
+
+def test_two_cache_roots_are_independent(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    paths = _paths(tmp_path)
+    store_a = GitCheckoutCacheStore(_repo(tmp_path / "cache-a"), vault, paths)
+    store_b = GitCheckoutCacheStore(_repo(tmp_path / "cache-b"), vault, paths)
+    inputs = _inputs()
+    payload = b'{"artifact":"protected-block-stats-v1"}'
+    assert isinstance(store_a.put_typed(inputs, payload), Ok)
+    assert store_b.get_typed(inputs) == Ok(None)
+    assert isinstance(store_b.put_typed(inputs, payload), Ok)
+    assert store_b.get_typed(inputs) == Ok(payload)
+
+
+def test_conflicting_publication_preserves_the_existing_object(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    paths = _paths(tmp_path)
+    store = GitCheckoutCacheStore(_repo(tmp_path / "cache"), vault, paths)
+    inputs = _inputs()
+    assert isinstance(store.put_typed(inputs, b"first"), Ok)
+    conflicting = store.put_typed(inputs, b"second")
+    assert isinstance(conflicting, Err)
+    assert conflicting.error.code == "DESTINATION_CONFLICT"
+    assert store.get_typed(inputs) == Ok(b"first")
+
+
+def test_unsupported_no_replace_publication_is_refused(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    paths = _paths(tmp_path)
+    store = GitCheckoutCacheStore(_repo(tmp_path / "cache"), vault, paths)
+
+    class _Unsupported:
+        def publish_immutable_pair(self, *args: object, **kwargs: object) -> object:
+            from knot_base.domain.results import err
+
+            return err("UNAVAILABLE")
+
+    store._store = _Unsupported()  # type: ignore[assignment]
+    refused = store.put_typed(_inputs(), b"payload")
+    assert isinstance(refused, Err)
+    assert refused.error.code == "UNAVAILABLE"
