@@ -163,6 +163,7 @@ git symbolic-ref --short HEAD   # must print: main
 - [`docs/approval-and-recovery.md`](docs/approval-and-recovery.md) — human approval, trusted apply and recovery
 - [`docs/evaluation.md`](docs/evaluation.md) — offline evaluation corpus, metrics, receipts and CLI
 - [`docs/evaluation-candidate-qualification.md`](docs/evaluation-candidate-qualification.md) — optional candidate admission state
+- [`docs/cli-and-sync.md`](docs/cli-and-sync.md) — v1 CLI walkthrough, two-repo sync and portable cache
 - [`docs/v1-03-v1-04-handoff.md`](docs/v1-03-v1-04-handoff.md) — predecessor verification
 - [`docs/examples/`](docs/examples/) — example local configuration
 

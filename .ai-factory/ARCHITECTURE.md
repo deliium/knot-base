@@ -123,6 +123,21 @@ obtain `ApprovalGateway`, `ApplyPermit`, `ChangeApplier` or a canonical write ha
 Canonical application, approval, journaling and recovery remain v1-06. See
 `docs/compiler.md` and `docs/v1-05-v1-06-handoff.md`.
 
+## v1-08 CLI, sync and portable cache
+
+`cli.py` adds `init`, alias routes and `index refresh` over existing services; `bootstrap.py`
+remains the sole composition root. `application/compiler_materialization.py` publishes
+typed `.knowledge/{sources,evidence,transformations,events}/` lineage inside the reviewed
+ChangeSet so a fresh-XDG repeat can prove and reuse a prior materialization. The
+retrieval adapter copies the live SQLite database to an owned scratch sibling, applies
+only changed note groups, checks caps/FTS/revalidation and publishes with a no-replace
+rename. `runtime/git_state.py:observe_sync` is read-only and `application/sync_verify.py`
+projects local convergence. `domain/portable_cache.py` and
+`adapters/portable_cache.py` implement the optional immutable object cache; publication
+is a no-replace staged directory under an explicitly configured private Git checkout.
+The cache receives no writer, approval or permit capability. See
+`docs/cli-and-sync.md` and `docs/release-readiness.md`.
+
 ## v1-07 evaluation harness
 
 `domain/evaluation.py` and `domain/eval_receipt.py` define immutable corpus, judgment,

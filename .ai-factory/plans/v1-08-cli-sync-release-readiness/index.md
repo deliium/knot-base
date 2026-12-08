@@ -5,7 +5,7 @@ Mode: ultra
 Plan ID: `v1-08-cli-sync-release-readiness`  
 Branch: `main`  
 Created: 2026-12-08  
-Readiness: **IN PROGRESS — preflight cleared; Phases 1–3 implemented and green, Phase 4–5 pending**
+Readiness: **IMPLEMENTED (local) — Phases 1–5 green; qualified release evidence remains operator-run**
 
 ## Original Request
 v1-08-cli-sync-release-readiness
@@ -207,14 +207,14 @@ Authority: Original Request and project rules govern scope, roadmap/current owne
 - [x] Task 9: Wire refresh into the offline workflow ([details](phase-03-incremental-hhkr.md#task-9-wire-refresh-into-the-offline-workflow)) (depends on 6, 7, 8)
 
 ### Phase 4: Portable cache and sync
-- [ ] Task 10: Implement immutable opt-in cache ([details](phase-04-portable-cache-and-sync.md#task-10-implement-immutable-opt-in-cache)) (depends on 9)
-- [ ] Task 11: Verify Git convergence without mutation ([details](phase-04-portable-cache-and-sync.md#task-11-verify-git-convergence-without-mutation)) (depends on 5, 9, 10)
-- [ ] Task 12: Exercise two independent Linux clones ([details](phase-04-portable-cache-and-sync.md#task-12-exercise-two-independent-linux-clones)) (depends on 6, 9, 10, 11)
+- [x] Task 10: Implement immutable opt-in cache ([details](phase-04-portable-cache-and-sync.md#task-10-implement-immutable-opt-in-cache)) (depends on 9)
+- [x] Task 11: Verify Git convergence without mutation ([details](phase-04-portable-cache-and-sync.md#task-11-verify-git-convergence-without-mutation)) (depends on 5, 9, 10)
+- [x] Task 12: Exercise two independent Linux clones ([details](phase-04-portable-cache-and-sync.md#task-12-exercise-two-independent-linux-clones)) (depends on 6, 9, 10, 11)
 
 ### Phase 5: Linux release qualification
-- [ ] Task 13: Run the installed artifact and reproducibility gates ([details](phase-05-linux-release.md#task-13-run-the-installed-artifact-and-reproducibility-gates)) (depends on 3, 12)
-- [ ] Task 14: Publish user workflows and future UI boundary ([details](phase-05-linux-release.md#task-14-publish-user-workflows-and-future-ui-boundary)) (depends on 12, 13)
-- [ ] Task 15: Enforce the release evidence matrix ([details](phase-05-linux-release.md#task-15-enforce-the-release-evidence-matrix)) (depends on 5, 6, 9, 12, 13, 14)
+- [x] Task 13: Run the installed artifact and reproducibility gates ([details](phase-05-linux-release.md#task-13-run-the-installed-artifact-and-reproducibility-gates)) (depends on 3, 12)
+- [x] Task 14: Publish user workflows and future UI boundary ([details](phase-05-linux-release.md#task-14-publish-user-workflows-and-future-ui-boundary)) (depends on 12, 13)
+- [x] Task 15: Enforce the release evidence matrix ([details](phase-05-linux-release.md#task-15-enforce-the-release-evidence-matrix)) (depends on 5, 6, 9, 12, 13, 14)
 
 ## Commit Plan
 

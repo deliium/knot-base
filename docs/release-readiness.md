@@ -134,6 +134,36 @@ file. Unchanged postings take a no-copy path. `kb index refresh` runs the same v
 orchestration and reports scanned/reused/changed groups and a rebuild reason. `kb doctor
 --vault` reports `index` as `ok`, `INDEX_MISSING`, `INDEX_STALE`, or a typed failure.
 
+## Phase 4 portable cache and sync
+
+| Gate | Command | Result |
+|---|---|---|
+| Portable cache contract and store | `pytest tests/unit/test_portable_cache.py tests/property/test_portable_cache_properties.py` | PASS |
+| Cache CLI, transfer and corruption fallback | `pytest tests/integration/test_cache_cli.py` | PASS — 4 tests |
+| Read-only convergence observation | `pytest tests/integration/test_sync_verify.py` | PASS |
+| Two independent clones | `pytest tests/integration/test_two_clone_workflow.py` | PASS |
+| Offline v1-08 demo | `bash ci/check-v1-08.sh` | PASS |
+
+The optional cache is disabled by default and requires an explicit private `main` Git
+checkout plus a reviewed 64-hex scope ID. Objects are canonical `manifest.json` +
+`payload.json` pairs; publication uses a staged directory and the no-replace rename
+primitive, never `os.replace`. Mismatched, corrupt or absent objects are misses. GC is
+dry-run only. `sync verify` observes `HEAD` versus the last locally observed
+`refs/remotes/origin/main`, never fetches or mutates, and preserves `.git/index` bytes.
+
+## Phase 5 installed artifact (local)
+
+| Gate | Command | Result |
+|---|---|---|
+| Wheel build | `.venv/bin/python -m build --wheel --no-isolation` | PASS — `knot_base-0.1.0-py3-none-any.whl` |
+| Wheel SHA-256 | `sha256sum` | `1f2abe8f958be17838d56501b6aaa84e9223bd36f56f6b4378e691aff536fb9d` |
+| Installed runtime | CPython 3.12.14 venv, `pip install --no-index` | PASS |
+| Installed demo | `KB_BIN=... KB_PYTHON=... bash ci/check-v1-08.sh` | PASS |
+
+This is a local pinned install, not a reviewed wheelhouse or network-isolated host run.
+Installed SBOM, both target distro families, exact runtime provenance and the
+first-party `CC0-1.0` disposition remain **UNKNOWN** operator release gates.
+
 ## Release matrix
 
 Populated by Phase 5. Rows stay `UNKNOWN` or `FAIL` until evidence exists; unrun optional
@@ -141,10 +171,11 @@ integrations are never promoted by an aggregate status.
 
 | Area | Status | Evidence |
 |---|---|---|
-| Predecessor source gates (v1-01–07) | UNKNOWN | Phase 1 Task 2 |
-| Policy and license inputs | UNKNOWN | Phase 1 Task 3 |
+| Predecessor source gates (v1-01–07) | PASS (local) | 862 tests, 2 release-only skips; all seven demos pass |
+| Policy and license inputs | PASS (local) / UNKNOWN (release) | ADR 0009 FTS5 admission; wheelhouse, SBOM and `CC0-1.0` disposition remain operator gates |
 | Offline CLI authoring workflow | PASS (local) | Command surface, live bindings, rich apply and fresh-XDG repeat pass; installed evidence remains Phase 5 |
 | Incremental HHKR refresh | PASS (local) | Index refresh, logical ranking and doctor index state pass; installed evidence remains Phase 5 |
-| Portable cache and two-device Git convergence | UNKNOWN | Phase 4 |
-| Installed artifact / reproduction | UNKNOWN | Phase 5 |
-| SPDX/SBOM and dependency closure | UNKNOWN | Phase 5 |
+| Portable cache and two-device Git convergence | PASS (local) | Cache contract/store/CLI/transfer and two-clone convergence pass |
+| Installed artifact / reproduction | PASS (local) / UNKNOWN (qualified) | Local 3.12 wheel install and installed v1-08 demo; reviewed wheelhouse/namespace runs unrun |
+| User docs and v2 boundary | PASS (local) | `docs/cli-and-sync.md`, README and architecture updated |
+| SPDX/SBOM and dependency closure | UNKNOWN | Operator wheelhouse and installed SBOM not present |

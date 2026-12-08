@@ -39,6 +39,10 @@ over the same application services. There is no separate visual editor or web ap
   distinct baseline/hhkr/compiler suites, source-text-free traces, compiler identity and
   byte-fidelity scoring, disposable safety qualification and versioned `kb eval`
   receipts. Optional dense/candidate arms remain `NOT TESTED`.
+- **v1-08:** existing-vault `kb init`, stable CLI aliases, origin-aware approval
+  bindings, content-addressed compiler materialization lineage and fresh-XDG repeat,
+  atomic incremental index refresh, read-only `kb sync verify`, optional immutable
+  private Git cache with dry-run GC, and installed Linux qualification.
 
 ## Repository structure
 
