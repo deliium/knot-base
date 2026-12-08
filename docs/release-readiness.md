@@ -11,8 +11,8 @@ revision.
 | Field | Value |
 |---|---|
 | Branch | `main` |
-| Revision | `20d0ecc2c372ed73d683e71c0014fb8a574af56c` |
-| Worktree | clean after the remediation commit |
+| Revision | `935add1fe3bcb8afdf7869ebb1fd63efdb877747` |
+| Worktree | clean after remediation and test commits |
 | Interpreter | CPython 3.12.14 |
 | Platform | Linux 6.18.66-1-lts x86_64 |
 | Date recorded | 2026-12-08 |
@@ -38,7 +38,7 @@ status is superseded by ADR 0009.
 
 | Gate | Command | Result |
 |---|---|---|
-| Full source suite | `.venv/bin/python -m pytest -q` | PASS — 889 passed, 2 skipped (release-only installed/FTS5-profile assertions) |
+| Full source suite | `.venv/bin/python -m pytest -q` | PASS — 893 passed, 2 skipped (release-only installed/FTS5-profile assertions) |
 | v1-02 demo | `bash ci/check-v1-02.sh` | PASS |
 | v1-03 demo | `bash ci/check-v1-03.sh` | PASS |
 | v1-04 demo | `bash ci/check-v1-04.sh` | PASS |
@@ -177,7 +177,7 @@ integrations are never promoted by an aggregate status.
 
 | Area | Status | Evidence |
 |---|---|---|
-| Predecessor source gates (v1-01–07) | PASS (local) | 889 tests, 2 release-only skips; all seven demos (v1-02–v1-08) pass |
+| Predecessor source gates (v1-01–07) | PASS (local) | 893 tests, 2 release-only skips; all seven demos (v1-02–v1-08) pass |
 | Policy and license inputs | PASS (local) / UNKNOWN (release) | ADR 0009 FTS5 admission; wheelhouse, SBOM and `CC0-1.0` disposition remain operator gates |
 | Offline CLI authoring workflow | PASS (local) | Command surface, live bindings, rich apply and fresh-XDG repeat pass; installed evidence remains Phase 5 |
 | Incremental HHKR refresh | PASS (local) | Index refresh, logical ranking and doctor index state pass; installed evidence remains Phase 5 |
