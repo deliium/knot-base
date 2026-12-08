@@ -54,6 +54,21 @@ PY
 
 "$PY" "$ROOT/tools/pty_review.py" -- "$KB" proposals approve --proposal "$REVIEW" --version "$REVISION" \
   --digest "$DIGEST" --vault "$VAULT" >"$WORK/approve.out"
+cp "$VAULT/assets/diagram.png" "$WORK/diagram.bin"
+git -C "$VAULT" update-index --assume-unchanged assets/diagram.png
+printf 'drift' >>"$VAULT/assets/diagram.png"
+set +e
+"$PY" "$ROOT/tools/pty_review.py" -- "$KB" proposals apply --proposal "$REVIEW" --version "$REVISION" \
+  --digest "$DIGEST" --vault "$VAULT" --json >"$WORK/apply-drift.out" 2>&1
+DRIFT=$?
+set -e
+if [ "$DRIFT" -eq 0 ] || ! grep -q 'STALE_REVISION' "$WORK/apply-drift.out"; then
+  echo "v1-06 offline demonstration: FAILED (attachment drift was not refused)" >&2
+  cat "$WORK/apply-drift.out" >&2
+  exit 1
+fi
+git -C "$VAULT" update-index --no-assume-unchanged assets/diagram.png
+cp "$WORK/diagram.bin" "$VAULT/assets/diagram.png"
 "$PY" "$ROOT/tools/pty_review.py" -- "$KB" proposals apply --proposal "$REVIEW" --version "$REVISION" \
   --digest "$DIGEST" --vault "$VAULT" --json >"$WORK/apply.out"
 read -r TRANSACTION < <(

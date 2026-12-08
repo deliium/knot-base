@@ -7,7 +7,7 @@ from tests.review_support import blob_for, build_fixture, note_effect
 from knot_base.application.proposal_validation import validate_proposal
 from knot_base.domain.identity import ContentHash, NoteId, VaultRelativePath
 from knot_base.domain.results import Err, Ok
-from knot_base.domain.reviewed_changes import make_operation
+from knot_base.domain.reviewed_changes import FileEffect, make_operation
 
 
 def test_valid_change_is_revalidated_exactly() -> None:
@@ -34,6 +34,24 @@ def test_any_binding_drift_blocks_before_effects() -> None:
         assert isinstance(validate_proposal(drifted, fixture.session()), Err)
     drifted = dataclasses.replace(change, checkout=dataclasses.replace(change.checkout, device=99))
     assert isinstance(validate_proposal(drifted, fixture.session()), Err)
+
+
+def test_changed_attachment_hash_blocks() -> None:
+    fixture = build_fixture()
+    asset = FileEffect(
+        VaultRelativePath("assets/diagram.png"),
+        "attachment",
+        None,
+        ContentHash.of_bytes(b"asset-bytes"),
+        11,
+    )
+    change = dataclasses.replace(fixture.change(), assets=(asset,))
+    files = dict(fixture.files)
+    files["assets/diagram.png"] = b"asset-bytes"
+    healthy = dataclasses.replace(fixture, files=files)
+    assert isinstance(validate_proposal(change, healthy.session()), Ok)
+    files["assets/diagram.png"] = b"changed"
+    assert isinstance(validate_proposal(change, dataclasses.replace(fixture, files=files).session()), Err)
 
 
 def test_changed_source_and_destination_conflict_block() -> None:

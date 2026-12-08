@@ -318,6 +318,7 @@ def select_subset(change: ReviewedChangeSet, excluded_op_ids: frozenset[str]) ->
                 for mapping in change.evidence_mappings
                 if mapping.output_path is None or mapping.output_path.value in _subset_scope(operations)
             ),
+            assets=change.assets,
             issues=change.issues,
             risks=risks,
         )

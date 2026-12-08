@@ -26,6 +26,7 @@ def run(command: list[str], *, env: dict[str, str], timeout: float = 60.0) -> tu
     accepted = 0
     final_sent = False
     status = 0
+    reaped = False
     deadline = time.monotonic() + timeout
     try:
         while time.monotonic() < deadline:
@@ -57,12 +58,15 @@ def run(command: list[str], *, env: dict[str, str], timeout: float = 60.0) -> tu
             done, wait_status = os.waitpid(pid, os.WNOHANG)
             if done:
                 status = wait_status
+                reaped = True
                 break
         else:
             os.kill(pid, 9)
             _done, status = os.waitpid(pid, 0)
     finally:
         os.close(master)
+    if not reaped:
+        _done, status = os.waitpid(pid, 0)
     try:
         code = os.waitstatus_to_exitcode(status)
     except ValueError:

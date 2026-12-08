@@ -3259,7 +3259,8 @@ def _run_proposals_apply(args: argparse.Namespace) -> int:
             observation = probe_apply_git(root, lease.descriptor)
             if isinstance(observation, Err):
                 return _review_error(command, args, observation.error)
-            scope_paths = tuple(VaultRelativePath(item) for item in review_scope(change))
+            scope_values = (*review_scope(change), *(asset.path.value for asset in change.assets))
+            scope_paths = tuple(VaultRelativePath(item) for item in scope_values)
             if observation.value.intersects(scope_paths):
                 return _review_error(command, args, Error("GIT_CONFLICT"))
             inventory = _inventory(root, settings)

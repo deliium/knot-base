@@ -162,6 +162,17 @@ def _project_compiler(draft: LoadedDraft) -> Result[ReviewInput]:
         review_manifest_hash=manifest.manifest_hash,
         operations=tuple(operations),
         evidence_mappings=change.evidence_mappings,
+        assets=tuple(
+            FileEffect(
+                path=asset.path,
+                artifact="attachment",
+                note_id=None,
+                content_hash=asset.content_hash,
+                size=asset.size,
+            )
+            for asset in manifest.assets
+            if asset.content_hash is not None
+        ),
         issues=change.issues,
         risks=tuple(sorted(set(risks))),
     )

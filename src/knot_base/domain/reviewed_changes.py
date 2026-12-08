@@ -261,6 +261,7 @@ class ReviewedChangeSet:
     review_manifest_hash: ContentHash | None
     operations: tuple[ReviewedOperation, ...]
     evidence_mappings: tuple[EvidenceMapping, ...] = ()
+    assets: tuple[FileEffect, ...] = ()
     issues: tuple[Issue, ...] = ()
     risks: tuple[str, ...] = ()
     acknowledgements: tuple[str, ...] = ()
@@ -288,6 +289,10 @@ class ReviewedChangeSet:
             raise ValueError("too many evidence mappings")
         if len(self.acknowledgements) > MAX_REVIEW_ACKNOWLEDGEMENTS:
             raise ValueError("too many acknowledgements")
+        if len(self.assets) > 64:
+            raise ValueError("too many reviewed assets")
+        if [asset.path.value for asset in self.assets] != sorted({asset.path.value for asset in self.assets}):
+            raise ValueError("reviewed assets must be sorted and unique")
         if self.risks != tuple(sorted(set(self.risks))) or self.acknowledgements != tuple(
             sorted(set(self.acknowledgements))
         ):
@@ -402,6 +407,7 @@ def review_payload(change: ReviewedChangeSet) -> dict[str, object]:
             change.review_manifest_hash.value if change.review_manifest_hash is not None else None
         ),
         "operations": [_op_projection(operation) for operation in change.operations],
+        "assets": [_effect_payload(asset) for asset in change.assets],
         "evidence_mappings": [_evidence_payload(mapping) for mapping in change.evidence_mappings],
         "issues": [
             {"code": issue.code, "severity": issue.severity, "subject_ref": issue.subject_ref}
@@ -486,6 +492,7 @@ def decode_review_changeset(raw: bytes) -> ReviewedChangeSet:
         "inventory_digest",
         "review_manifest_hash",
         "operations",
+        "assets",
         "evidence_mappings",
         "issues",
         "risks",
@@ -503,6 +510,12 @@ def decode_review_changeset(raw: bytes) -> ReviewedChangeSet:
     if not isinstance(raw_operations, list):
         raise ValueError("malformed reviewed operations")
     operations = tuple(_operation_from_payload(item) for item in raw_operations)
+    raw_assets = payload["assets"]
+    if not isinstance(raw_assets, list):
+        raise ValueError("malformed reviewed assets")
+    assets = tuple(effect for effect in (_effect_from_payload(item) for item in raw_assets) if effect is not None)
+    if len(assets) != len(raw_assets):
+        raise ValueError("malformed reviewed asset")
     raw_mappings = payload["evidence_mappings"]
     if not isinstance(raw_mappings, list):
         raise ValueError("malformed evidence mappings")
@@ -551,6 +564,7 @@ def decode_review_changeset(raw: bytes) -> ReviewedChangeSet:
         review_manifest_hash=ContentHash(str(raw_manifest)) if raw_manifest is not None else None,
         operations=operations,
         evidence_mappings=mappings,
+        assets=assets,
         issues=issues,
         risks=tuple(str(item) for item in risks),
         acknowledgements=tuple(str(item) for item in acknowledgements),

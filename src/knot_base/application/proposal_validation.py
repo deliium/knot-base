@@ -88,6 +88,11 @@ def validate_proposal(change: ReviewedChangeSet, session: LiveVaultSession) -> R
             return err("REVIEW_LIMIT")
         if operation.kind in {"CREATE", "ATTACH", "EDIT", "RELINK", "MOVE", "ARCHIVE"} and operation.artifact == "note":
             checks.append(f"uuid:{operation.ordinal}")
+    for asset in change.assets:
+        checked = _verify_effect(asset, session)
+        if isinstance(checked, Err):
+            return checked
+        total += len(checked.value)
     duplicate = _duplicate_identity(change, session)
     if duplicate is not None:
         return err("IDENTITY_CONFLICT")
