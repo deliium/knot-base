@@ -42,6 +42,7 @@ if [ -e "$export_dir/.git" ]; then
 fi
 
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+export KB_SOURCE_SHA="$sha"
 set +e
 unshare --user --map-root-user --net -- bash "$export_dir/ci/check-linux.sh" "$KB_PLATFORM" "$KB_WHEELHOUSE"
 status=$?

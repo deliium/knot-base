@@ -36,6 +36,12 @@ kb compile preview --vault ABSOLUTE_PATH (--note UUID [--identity continue|archi
                    [--graph] [--provider offline|openai-local|deepseek] [--synthetic] [--json]
 kb compile stage   ... [--consent SHA256 ...] [--resume] [--json]
 kb compile show    --proposal ID --version N [--vault ABSOLUTE_PATH] [--json] [--report | --note UUID]
+kb proposals stage|list|show|diff|approve|reject|apply ...
+kb apply --proposal ID --version N --digest SHA256 --vault ABSOLUTE_PATH
+kb recover --transaction ID (--status|--rollback|--finalize) --vault ABSOLUTE_PATH
+kb eval run --corpus kb-eval-v1 --bundle ABSOLUTE_PATH [--subset smoke|medium] [--suite baseline|hhkr|compiler] [--json]
+kb eval report RUN_ID [--format json|markdown]
+kb eval compare BASE_RUN_ID CANDIDATE_RUN_ID [--format json|markdown]
 ```
 
 All `vault`, `source`, `search`, `graph` and `compile` commands are read-only with
@@ -122,14 +128,11 @@ attachments and approved `.knowledge/` metadata live in the vault; see
 
 ## v1 and v2 boundaries
 
-The foundation plus v1-02 through v1-05 form a functional, safe CLI. Later v1 plans will
-add these command surfaces — they are **not** guarantees of the current build:
+The foundation plus v1-02 through v1-07 form a functional, safe CLI. Remaining planned
+surfaces are not guarantees of the current build:
 
 ```text
 kb analyze <source>
-kb proposals list|show|review
-kb apply <proposal>
-kb recover
 kb sync status
 ```
 
@@ -158,6 +161,8 @@ git symbolic-ref --short HEAD   # must print: main
 - [`docs/knowledge-model.md`](docs/knowledge-model.md) — notes, claims, typed graph and provenance
 - [`docs/retrieval.md`](docs/retrieval.md) — offline hybrid search, citation and context rules
 - [`docs/approval-and-recovery.md`](docs/approval-and-recovery.md) — human approval, trusted apply and recovery
+- [`docs/evaluation.md`](docs/evaluation.md) — offline evaluation corpus, metrics, receipts and CLI
+- [`docs/evaluation-candidate-qualification.md`](docs/evaluation-candidate-qualification.md) — optional candidate admission state
 - [`docs/v1-03-v1-04-handoff.md`](docs/v1-03-v1-04-handoff.md) — predecessor verification
 - [`docs/examples/`](docs/examples/) — example local configuration
 

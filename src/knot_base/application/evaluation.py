@@ -26,6 +26,18 @@ def _package_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
+def _git_head() -> str:
+    git_dir = Path(__file__).resolve().parents[3] / ".git"
+    try:
+        head = (git_dir / "HEAD").read_text(encoding="utf-8").strip()
+        if head.startswith("ref: "):
+            target = git_dir / head[5:]
+            return target.read_text(encoding="utf-8").strip()
+        return head
+    except OSError:
+        return "0" * 40
+
+
 def build_identity() -> BuildIdentityV1:
     root = _package_root()
     material: list[tuple[str, str]] = []
@@ -38,7 +50,7 @@ def build_identity() -> BuildIdentityV1:
     except importlib.metadata.PackageNotFoundError:
         version = "0.0.0"
     kind = "installed" if "site-packages" in root.parts else "source"
-    return BuildIdentityV1(kind=kind, version=version, git_head="0" * 40, package_digest=digest, dirty=False)
+    return BuildIdentityV1(kind=kind, version=version, git_head=_git_head(), package_digest=digest, dirty=False)
 
 
 def hardware() -> dict[str, str]:

@@ -5,7 +5,7 @@ Mode: ultra
 Plan ID: `v1-07-evaluation-quality-benchmarks`  
 Branch: `main`  
 Created: 2026-12-08  
-Status: **READY** — FTS5 admission confirmed by ADR 0009; predecessor gates are revalidated at the implementation revision before Task 1.
+Status: **IMPLEMENTED** — local offline gates green; release-only qualification remains operator-run.
 
 ## Original Request
 v1-07-evaluation-quality-benchmarks
@@ -193,7 +193,7 @@ Authority: Original Request and project rules for v1-07 policy, current roadmap 
 
 ### Phase 4: CLI, evidence reports and candidate admission
 - [x] Task 7: Publish reproducible evaluation receipts ([details](phase-04-cli-and-admission.md#task-7-publish-reproducible-evaluation-receipts)) (depends on 3, 4, 5, 6)
-- [ ] Task 8: Gate candidate experiments and adoption ([details](phase-04-cli-and-admission.md#task-8-gate-candidate-experiments-and-adoption)) (depends on 7)
+- [x] Task 8: Gate candidate experiments and adoption ([details](phase-04-cli-and-admission.md#task-8-gate-candidate-experiments-and-adoption)) (depends on 7)
 
 ## Commit Plan
 

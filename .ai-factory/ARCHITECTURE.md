@@ -122,3 +122,18 @@ The compiler receives only read/analysis providers and a local derived store. It
 obtain `ApprovalGateway`, `ApplyPermit`, `ChangeApplier` or a canonical write handle.
 Canonical application, approval, journaling and recovery remain v1-06. See
 `docs/compiler.md` and `docs/v1-05-v1-06-handoff.md`.
+
+## v1-07 evaluation harness
+
+`domain/evaluation.py` and `domain/eval_receipt.py` define immutable corpus, judgment,
+trace, compiler-observation, safety-observation and run-receipt records. The corpus
+adapter verifies admitted bytes and keeps public/input projections separate from sealed
+labels; the evaluation runner uses only read/analysis retrieval seams. `application/
+eval_metrics.py` scores note and span ranking, served coverage, redundancy, answer
+outcomes and cost; `application/eval_compiler.py` scores exact compiler retention;
+`application/eval_safety.py` aggregates disposable refusal/recovery observations.
+`application/evaluation.py` assembles receipts; `bootstrap.py` remains the sole
+composition root for native arm runs and receipt publication. The `kb eval` edge can
+read and compare completed XDG runs but never receives a vault writer, approval gateway
+or network provider. Optional dense/tree/graph candidates remain `NOT TESTED` until
+separately admitted.

@@ -33,7 +33,11 @@ over the same application services. There is no separate visual editor or web ap
 - **v1-05:** draft-only knowledge compilation: frozen inputs, resumable decision
   checkpoints, bounded evidence planning, CREATE/ENRICH/LINK/RECONCILE/SKIP decisions,
   byte-preserving rendering, element-level lineage and immutable local draft envelopes.
-  Optional inference is off by default; v1-05 has no approval or apply route.
+- **v1-06:** digest/revision-bound review, sole `ChangeApplier`, journaled apply,
+  recovery and original retention.
+- **v1-07:** sealed synthetic evaluation corpus, isolated native lexical/graph study,
+  compiler byte-fidelity scoring, disposable safety qualification and versioned
+  `kb eval` receipts. Optional dense/candidate arms remain `NOT TESTED`.
 
 ## Repository structure
 
@@ -61,18 +65,17 @@ ci/                 offline Linux runner and systemd templates
 Current: `kb --help`, `kb version`, `kb doctor [--vault ABSOLUTE_PATH] [--json]
 [--verbose]`, `kb vault inspect|parse|structure|ids`, `kb source import`,
 `kb knowledge lint|resolve|path|neighbors|candidates|provenance|export|check-import`,
-`kb index build`, `kb search`, `kb graph path`, and draft-only
-`kb compile preview|stage|show`.
+`kb index build`, `kb search`, `kb graph path`, draft-only
+`kb compile preview|stage|show`, reviewed `kb proposals`/`kb apply`/`kb recover`, and
+offline `kb eval run|report|compare`.
 
 The foundation also ships HHKR contracts (canonical note versus derived structural
 node, `DocumentTree`, derived index fingerprints, grounded retrieval results, context
 budgets and L0–L3 escalation). They are interfaces and validation only; the Markdown
 AST/tree belongs to v1-02, typed graph/provenance to v1-03 and retrieval to v1-04.
 
-Later v1 (not yet implemented): `kb apply`, `kb recover`, `kb proposals list|show|review`,
-`kb sync status`, plus optional provider qualification and comparative retrieval
-benchmarks. `kb vault inspect`, `kb source import`, `kb index build --rebuild`,
-`kb search` and `kb compile` already exist.
+Later v1 (not yet implemented): `kb analyze`, `kb sync status`, plus optional provider
+qualification and comparative retrieval benchmarks.
 
 ## Constraints
 

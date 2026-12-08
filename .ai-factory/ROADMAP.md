@@ -10,7 +10,7 @@
 - [x] **v1-04 — Hybrid knowledge retrieval** — Revision-bound SQLite FTS5 index, structural/lexical/graph feed fusion, grounded L0/L1 citations, strict context budgets and an optional dense-contract seam.
 - [x] **v1-05 — Knowledge compilation and rich refactoring** — Draft-only compiler, resumable decision checkpoints, bounded evidence planning, CREATE/ENRICH/LINK/RECONCILE/SKIP decisions, byte-preserving rendering, element-level lineage and immutable local draft envelopes.
 - [x] **v1-06 — Review, apply and recovery** — Human-confirmed approval, sole production `ChangeApplier`, digest/revision-bound preconditions, journaling, recovery and original retention.
-- [ ] **v1-07 — Optional providers and comparative benchmarks** — Opt-in embeddings/LLM adapters with request-level consent and inert output; comparative retrieval benchmarks before adopting alternative frameworks or services.
+- [x] **v1-07 — Optional providers and comparative benchmarks** — Sealed synthetic corpus, isolated native lexical/graph study, compiler byte-fidelity scoring, disposable review-gate qualification and versioned offline `kb eval` receipts. Optional dense/candidate arms remain `NOT TESTED`.
 - [ ] **v1-08 — Local Git convergence and v1 qualification** — Multi-device local-remote simulation, divergence handling, Linux/XDG hardening, offline end-to-end acceptance and release gates.
 
 Checked milestones record local implementation and offline acceptance on `main`; qualified
@@ -26,3 +26,4 @@ artifact, installed-CI and runtime/model evidence remains an operator-run releas
 | v1-04 — Hybrid knowledge retrieval | 2026-12-08 |
 | v1-05 — Knowledge compilation and rich refactoring | 2026-12-08 |
 | v1-06 — Review, apply and recovery | 2026-12-08 |
+| v1-07 — Optional providers and comparative benchmarks | 2026-12-08 |
