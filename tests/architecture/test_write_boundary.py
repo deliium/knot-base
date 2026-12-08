@@ -27,6 +27,8 @@ ALLOWED_DERIVED_WRITERS = {
     "knot_base.adapters.derived_store",
     "knot_base.adapters.retrieval_fts",
     "knot_base.adapters.vector_store",
+    "knot_base.adapters.apply_journal",
+    "knot_base.runtime.transaction_fs",
 }
 WRITE_METHODS = {
     "write_text",

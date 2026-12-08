@@ -28,6 +28,7 @@ DiagnosticCode = Literal[
     "asset_too_large_to_hash",
     "hash_failed",
     "unreadable_file",
+    "reserved_name_conflict",
     "dirty_worktree",
     "git_unavailable",
     "entry_limit_reached",

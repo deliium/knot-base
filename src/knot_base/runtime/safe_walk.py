@@ -38,6 +38,7 @@ DEFAULT_EXCLUDED_DIRS = frozenset(
     }
 )
 DEFAULT_EXCLUDED_FILES = frozenset({".DS_Store"})
+RESERVED_SCRATCH = ".kb-txn"
 
 EntryType = Literal["dir", "file", "symlink", "special"]
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -129,6 +130,16 @@ def walk_nodes(root_fd: int, rules: InventoryRules) -> Result[WalkResult]:
                     truncated = True
                     continue
 
+                if not prefix and name == RESERVED_SCRATCH:
+                    if entry.is_dir(follow_symlinks=False):
+                        continue
+                    bag.add(
+                        Diagnostic(
+                            "reserved_name_conflict",
+                            "error",
+                            path=VaultRelativePath(RESERVED_SCRATCH),
+                        )
+                    )
                 if entry.is_dir(follow_symlinks=False) and _dir_excluded(name, "/".join((*prefix, name)), rules):
                     continue
                 if entry.is_file(follow_symlinks=False) and name in DEFAULT_EXCLUDED_FILES:

@@ -344,6 +344,61 @@ def build_parser() -> argparse.ArgumentParser:
     show_parser.add_argument("--note", default=None, metavar="NOTE_UUID")
     show_parser.add_argument("--json", action="store_true")
     show_parser.add_argument("--verbose", action="store_true")
+
+    proposals_parser = subparsers.add_parser("proposals", help="review, approve, reject or apply staged proposals")
+    proposals_sub = proposals_parser.add_subparsers(dest="proposals_command", metavar="SUBCOMMAND")
+    stage_review = proposals_sub.add_parser("stage", help="stage a local review revision")
+    stage_review.add_argument("--origin", choices=["compiler", "identity", "operator"], required=True)
+    stage_review.add_argument("--proposal", default=None, metavar="PROPOSAL_ID")
+    stage_review.add_argument("--version", type=int, default=None, metavar="N")
+    stage_review.add_argument("--draft-set", default=None, metavar="SHA256")
+    stage_review.add_argument("--manifest", type=Path, default=None, metavar="ABSOLUTE_PATH")
+    list_reviews = proposals_sub.add_parser("list", help="list local review revisions")
+    list_reviews.add_argument("--cursor", default=None)
+    list_reviews.add_argument("--limit", type=int, default=50)
+    show_review = proposals_sub.add_parser("show", help="show exact review details")
+    diff_review = proposals_sub.add_parser("diff", help="show the Markdown unified diff")
+    for child in (show_review, diff_review):
+        child.add_argument("--proposal", required=True, metavar="PROPOSAL_ID")
+        child.add_argument("--version", type=int, required=True, metavar="N")
+        child.add_argument("--operation", default=None, metavar="OP_ID")
+        child.add_argument("--cursor", default=None)
+        child.add_argument("--json", action="store_true")
+        child.add_argument("--verbose", action="store_true")
+        child.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+    show_review.add_argument("--section", choices=["structure", "coverage", "assets", "links", "audit"], default=None)
+    approve_review = proposals_sub.add_parser("approve", help="record prior human approval intent")
+    reject_review = proposals_sub.add_parser("reject", help="reject a review or an explicit subset")
+    apply_review = proposals_sub.add_parser("apply", help="apply an approved review revision")
+    for child in (approve_review, reject_review, apply_review):
+        child.add_argument("--proposal", required=True, metavar="PROPOSAL_ID")
+        child.add_argument("--version", type=int, required=True, metavar="N")
+        child.add_argument("--digest", required=True, metavar="SHA256")
+        child.add_argument("--exclude", action="append", default=[], metavar="OP_ID")
+        child.add_argument("--reason", default=None)
+        child.add_argument("--json", action="store_true")
+        child.add_argument("--verbose", action="store_true")
+        child.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+    for child in (stage_review, list_reviews):
+        child.add_argument("--json", action="store_true")
+        child.add_argument("--verbose", action="store_true")
+        child.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+    apply_alias = subparsers.add_parser("apply", help="alias for proposals apply")
+    apply_alias.add_argument("--proposal", required=True, metavar="PROPOSAL_ID")
+    apply_alias.add_argument("--version", type=int, required=True, metavar="N")
+    apply_alias.add_argument("--digest", required=True, metavar="SHA256")
+    apply_alias.add_argument("--json", action="store_true")
+    apply_alias.add_argument("--verbose", action="store_true")
+    apply_alias.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+    recover_parser = subparsers.add_parser("recover", help="inspect, roll back or finalize a transaction")
+    recover_parser.add_argument("--transaction", required=True, metavar="TRANSACTION_ID")
+    recover_mode = recover_parser.add_mutually_exclusive_group(required=True)
+    recover_mode.add_argument("--status", action="store_true")
+    recover_mode.add_argument("--rollback", action="store_true")
+    recover_mode.add_argument("--finalize", action="store_true")
+    recover_parser.add_argument("--json", action="store_true")
+    recover_parser.add_argument("--verbose", action="store_true")
+    recover_parser.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
     return parser
 
 
@@ -2574,6 +2629,41 @@ def _run_source(args: argparse.Namespace, parser: argparse.ArgumentParser) -> in
     parser.error("source requires a subcommand")
 
 
+def _review_command_unavailable(command: str, args: argparse.Namespace, code: str = "UNAVAILABLE") -> int:
+    clock = SystemClock()
+    request_id = SystemIdFactory().new()
+    configure_logging(sys.stderr, verbose=bool(getattr(args, "verbose", False)))
+    sink = DiagnosticSink(sys.stderr, clock, request_id)
+    return _finish_error(command, args, Error(code), str(request_id), sink)
+
+
+def _run_proposals(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    command = f"proposals_{args.proposals_command}"
+    if args.proposals_command is None:
+        parser.error("proposals requires a subcommand")
+    if args.proposals_command == "list":
+        configure_logging(sys.stderr, verbose=bool(args.verbose))
+        payload = {
+            "schema_version": 1,
+            "ok": True,
+            "command": command,
+            "result": {"proposals": [], "cursor": None},
+            "error": None,
+        }
+        if args.json:
+            _print_json(payload)
+        else:
+            print("proposals: none")
+        return 0
+    if args.proposals_command in {"show", "diff"}:
+        return _review_command_unavailable(command, args, "NOT_FOUND")
+    return _review_command_unavailable(command, args, "UNAVAILABLE")
+
+
+def _run_recover(args: argparse.Namespace) -> int:
+    return _review_command_unavailable("recover", args, "UNAVAILABLE")
+
+
 def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.command is None:
         if args.version:
@@ -2600,6 +2690,12 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         return _run_graph(args, parser)
     if args.command == "compile":
         return _run_compile(args, parser)
+    if args.command == "proposals":
+        return _run_proposals(args, parser)
+    if args.command == "apply":
+        return _review_command_unavailable("apply", args, "UNAVAILABLE")
+    if args.command == "recover":
+        return _run_recover(args)
     parser.error(f"unknown command: {args.command}")
 
 

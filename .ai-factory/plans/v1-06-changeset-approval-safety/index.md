@@ -204,9 +204,9 @@ Authority: the Original Request, current `.ai-factory/ROADMAP.md` and shipped v1
 - [x] Task 6: Isolate human authority and audit transitions ([details](phase-02-validation-and-authorization.md#task-6-isolate-human-authority-and-audit-transitions)) (depends on 4, 5)
 
 ### Phase 3: CLI preflight and journal
-- [ ] Task 7: Expose the review CLI ([details](phase-03-cli-preflight-and-journal.md#task-7-expose-the-review-cli)) (depends on 5, 6)
-- [ ] Task 8: Coordinate Git preflight and vault access ([details](phase-03-cli-preflight-and-journal.md#task-8-coordinate-git-preflight-and-vault-access)) (depends on 4, 6)
-- [ ] Task 9: Implement durable preparation ([details](phase-03-cli-preflight-and-journal.md#task-9-implement-durable-preparation)) (depends on 6, 8)
+- [x] Task 7: Expose the review CLI ([details](phase-03-cli-preflight-and-journal.md#task-7-expose-the-review-cli)) (depends on 5, 6)
+- [x] Task 8: Coordinate Git preflight and vault access ([details](phase-03-cli-preflight-and-journal.md#task-8-coordinate-git-preflight-and-vault-access)) (depends on 4, 6)
+- [x] Task 9: Implement durable preparation ([details](phase-03-cli-preflight-and-journal.md#task-9-implement-durable-preparation)) (depends on 6, 8)
 
 ### Phase 4: Apply, recovery and qualification
 - [ ] Task 10: Apply and recover exact effects ([details](phase-04-apply-recovery-and-qualification.md#task-10-apply-and-recover-exact-effects)) (depends on 4, 6, 8, 9)
