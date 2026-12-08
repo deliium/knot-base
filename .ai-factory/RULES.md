@@ -31,3 +31,5 @@
 - Use synthetic fixtures only; never commit a private corpus, credentials or personal vault content.
 - Keep property tests deterministic with the registered Hypothesis profile and no persistent example database.
 - Resolve the first-party `CC0-1.0` release question before making any public OSI-licensing claim.
+- Never place the literal `<!-- aif:plan-mode:ultra -->` marker in a user-supplied `/aif-plan ultra` request; refer to the Ultra discovery marker descriptively and let AI Factory generate the single top-level marker.
+- For an authorized Ultra-bundle compatibility repair, preserve the pre-repair `## Original Request` verbatim under `.ai-factory/audit/original-requests/`, keep the top-level discovery marker unchanged, and escape only a duplicate raw marker inside `## Original Request`; never replace the plan or replan completed work.
