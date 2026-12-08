@@ -38,12 +38,14 @@ class _OutputBuilder:
         *,
         created: bool,
         source_note_id: NoteId | None,
+        slot: str | None = None,
     ) -> None:
         self.note_id = note_id
         self.path = path
         self.role = role
         self.created = created
         self.source_note_id = source_note_id
+        self.slot = slot
         self._chunks: list[bytes] = []
         self._pieces: list[OutputPiece] = []
         self._offset = 0
@@ -89,6 +91,7 @@ class _OutputBuilder:
             created=self.created,
             source_note_id=self.source_note_id,
             pieces=tuple(self._pieces),
+            slot=self.slot,
         )
 
 
@@ -313,6 +316,7 @@ def render_draft(
             "overview",
             created=False,
             source_note_id=overview_id,
+            slot="overview",
         )
         frontmatter_span = snapshot.document.frontmatter.span
         if frontmatter_span is not None:
@@ -359,6 +363,7 @@ def render_draft(
             role,
             created=True,
             source_note_id=None,
+            slot="overview",
         )
         overview.generated(_frontmatter(fresh_overview_id, role, title, snapshot.subject_ref))
         if isinstance(snapshot.input, StagedSource):
@@ -415,9 +420,15 @@ def render_draft(
             "concept",
             created=False,
             source_note_id=target_id,
+            slot=None,
         )
+        marker_label = f"<!-- enriched from {snapshot.subject_ref} -->".encode()
+        marker = f"\n\n{marker_label.decode()}\n\n".encode()
+        if marker_label in raw:
+            # Idempotent repeat: the target already carries enrichment from this subject.
+            continue
         builder.prefix(raw)
-        builder.generated(f"\n\n<!-- enriched from {snapshot.subject_ref} -->\n\n".encode())
+        builder.generated(marker)
         for content, ordinal, element_hash in _section_elements(snapshot, decision.source_ordinals):
             builder.copy(content, ordinal, element_hash)
         outputs.append(builder.build())
@@ -471,7 +482,7 @@ def render_draft(
         if old_id is None or old_path is None:
             return err("INTERNAL")
         archive_path = _archive_path(snapshot, old_id)
-        builder = _OutputBuilder(old_id, archive_path, "overview", created=False, source_note_id=old_id)
+        builder = _OutputBuilder(old_id, archive_path, "overview", created=False, source_note_id=old_id, slot="archive")
         for element in snapshot.top_level():
             builder.copy(snapshot.slice(element), element.ordinal, element.element_hash)
         archive_note = builder.build()
@@ -523,7 +534,7 @@ def _build_created_note(
     if isinstance(path_result, Err):
         return path_result
     path = path_result.value
-    builder = _OutputBuilder(note_id, path, role, created=True, source_note_id=None)
+    builder = _OutputBuilder(note_id, path, role, created=True, source_note_id=None, slot=decision.target_slot)
     builder.generated(_frontmatter(note_id, role, title, snapshot.subject_ref))
     for content, ordinal, element_hash in _section_elements(snapshot, decision.source_ordinals):
         builder.copy(content, ordinal, element_hash)

@@ -278,6 +278,28 @@ def probe_apply_git(root: Path, root_fd: int, *, timeout_seconds: float = 10.0) 
     )
 
 
+def git_toplevel(root: Path, *, timeout_seconds: float = 10.0) -> Result[Path | None]:
+    """Return the repository top level for ``root`` without mutating Git state."""
+
+    if not isinstance(root, Path) or not root.is_absolute():
+        return err("INVALID_ARGUMENT")
+    if not 0 < timeout_seconds <= 60:
+        return err("INVALID_ARGUMENT")
+    code, output, problem = _run(
+        root,
+        ["git", "--no-optional-locks", "rev-parse", "--show-toplevel"],
+        timeout_seconds,
+    )
+    if problem is not None:
+        return err("UNAVAILABLE")
+    if code != 0:
+        return ok(None)
+    decoded = os.fsdecode(output.rstrip(b"\r\n"))
+    if not decoded:
+        return err("UNAVAILABLE")
+    return ok(Path(decoded))
+
+
 def probe_git(root: Path, *, timeout_seconds: float = 10.0, max_paths: int = 1000) -> Result[GitState]:
     if not isinstance(root, Path) or not root.is_absolute():
         return err("INVALID_ARGUMENT")

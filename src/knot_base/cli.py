@@ -7,13 +7,15 @@ typed results; the CLI projects them to text/JSON and exit codes.
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import importlib.metadata
 import json
 import os
 import sys
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from knot_base.adapters.apply_journal import ApplyJournal
@@ -94,6 +96,7 @@ from knot_base.domain.compilation import (
     DraftOutcome,
     ExistingArticle,
     StagedSource,
+    inventory_paths_digest,
 )
 from knot_base.domain.compilation_codec import report_to_payload
 from knot_base.domain.diagnostics import Diagnostic
@@ -152,10 +155,10 @@ from knot_base.domain.structure import DocumentTree
 from knot_base.domain.tree_builder import build_document_tree
 from knot_base.domain.vault import InventoryRules, VaultInventory
 from knot_base.ports import StructuredDocumentParser
-from knot_base.runtime.doctor import DoctorReport, inspect
-from knot_base.runtime.paths import XdgPaths, discover, identify_vault
+from knot_base.runtime.doctor import DoctorReport, Status, inspect
+from knot_base.runtime.paths import XdgPaths, check_isolated, discover, identify_vault, validate_app_dirs
 from knot_base.runtime.safe_read import read_selected_file
-from knot_base.runtime.settings import Settings, load_settings
+from knot_base.runtime.settings import Settings, load_settings, write_settings_vault
 
 PROGRAM = "kb"
 DISTRIBUTION = "knot-base"
@@ -225,6 +228,12 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--json", action="store_true", help="emit one structured JSON object")
     doctor.add_argument("--verbose", action="store_true", help="emit debug diagnostics to stderr")
 
+    init_parser = subparsers.add_parser("init", help="select an existing Git Obsidian vault for this device")
+    init_parser.add_argument("--vault", type=Path, required=True, metavar="ABSOLUTE_PATH")
+    init_parser.add_argument("--dry-run", action="store_true", help="preview the selection without writing config")
+    init_parser.add_argument("--json", action="store_true")
+    init_parser.add_argument("--verbose", action="store_true")
+
     vault = subparsers.add_parser("vault", help="read-only vault operations")
     vault_sub = vault.add_subparsers(dest="vault_command", metavar="SUBCOMMAND")
 
@@ -234,6 +243,13 @@ def build_parser() -> argparse.ArgumentParser:
     inspect_parser.add_argument("--verbose", action="store_true")
     inspect_parser.add_argument("--include-obsidian", action="store_true")
     inspect_parser.add_argument("--links", action="store_true", help="include link and asset counts")
+
+    scan_parser = vault_sub.add_parser("scan", help="alias for vault inspect")
+    scan_parser.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+    scan_parser.add_argument("--json", action="store_true")
+    scan_parser.add_argument("--verbose", action="store_true")
+    scan_parser.add_argument("--include-obsidian", action="store_true")
+    scan_parser.add_argument("--links", action="store_true", help="include link and asset counts")
 
     parse_parser = vault_sub.add_parser("parse", help="parse one note into the loss-aware IR")
     parse_parser.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
@@ -254,6 +270,14 @@ def build_parser() -> argparse.ArgumentParser:
     ids_parser.add_argument("--json", action="store_true")
     ids_parser.add_argument("--verbose", action="store_true")
     ids_parser.add_argument("--write-drafts", action="store_true")
+
+    migrate_parser = vault_sub.add_parser(
+        "migrate-ids", help="report UUID identity findings without writing drafts or notes"
+    )
+    migrate_parser.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+    migrate_parser.add_argument("--json", action="store_true")
+    migrate_parser.add_argument("--verbose", action="store_true")
+    migrate_parser.add_argument("--dry-run", action="store_true", help="required read-only preview mode")
 
     knowledge = subparsers.add_parser("knowledge", help="read-only typed knowledge graph and provenance")
     knowledge_sub = knowledge.add_subparsers(dest="knowledge_command", metavar="SUBCOMMAND")
@@ -301,6 +325,20 @@ def build_parser() -> argparse.ArgumentParser:
         graph_child.add_argument("--max-nodes", type=int, default=250)
         graph_child.add_argument("--max-edges", type=int, default=1000)
 
+    lint_alias = subparsers.add_parser("lint", help="alias for knowledge lint")
+    lint_alias.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+    lint_alias.add_argument("--json", action="store_true")
+    lint_alias.add_argument("--verbose", action="store_true")
+
+    review_alias = subparsers.add_parser("review", help="read-only alias for proposals show")
+    review_alias.add_argument("--proposal", required=True, metavar="PROPOSAL_ID")
+    review_alias.add_argument("--version", type=int, required=True, metavar="N")
+    review_alias.add_argument("--operation", default=None, metavar="OP_ID")
+    review_alias.add_argument("--section", choices=["structure", "coverage", "assets", "links", "audit"], default=None)
+    review_alias.add_argument("--json", action="store_true")
+    review_alias.add_argument("--verbose", action="store_true")
+    review_alias.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+
     index_parser = subparsers.add_parser("index", help="build the rebuildable local retrieval index")
     index_sub = index_parser.add_subparsers(dest="index_command", metavar="SUBCOMMAND")
     build_parser = index_sub.add_parser("build", help="build or refresh the local lexical index")
@@ -314,6 +352,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     build_parser.add_argument("--json", action="store_true")
     build_parser.add_argument("--verbose", action="store_true")
+
+    refresh_parser = index_sub.add_parser("refresh", help="refresh affected postings against the current verified view")
+    refresh_parser.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+    refresh_parser.add_argument("--dense", choices=["off", "local"], default="off")
+    refresh_parser.add_argument(
+        "--dense-variant",
+        choices=["raw-leaf-v1", "heading-leaf-v1"],
+        default="heading-leaf-v1",
+    )
+    refresh_parser.add_argument("--json", action="store_true")
+    refresh_parser.add_argument("--verbose", action="store_true")
 
     search_parser = subparsers.add_parser("search", help="offline grounded lexical/structural search")
     search_parser.add_argument("query", metavar="QUERY")
@@ -364,6 +413,18 @@ def build_parser() -> argparse.ArgumentParser:
     import_parser.add_argument("--json", action="store_true")
     import_parser.add_argument("--verbose", action="store_true")
 
+    ingest_parser = source_sub.add_parser("ingest", help="alias for source import")
+    ingest_parser.add_argument("--file", type=Path, required=True, metavar="ABSOLUTE_PATH")
+    ingest_parser.add_argument(
+        "--media-type",
+        choices=["auto", "markdown", "html", "text", "pdf", "docx"],
+        default="auto",
+    )
+    ingest_parser.add_argument("--original-name", default=None, metavar="NAME")
+    ingest_parser.add_argument("--dry-run", action="store_true")
+    ingest_parser.add_argument("--json", action="store_true")
+    ingest_parser.add_argument("--verbose", action="store_true")
+
     compile_parser = subparsers.add_parser("compile", help="preview, stage or inspect knowledge-compiler drafts")
     compile_sub = compile_parser.add_subparsers(dest="compile_command", metavar="SUBCOMMAND")
     preview_parser = compile_sub.add_parser("preview", help="inspect a subject and estimate a draft without writing")
@@ -378,8 +439,30 @@ def build_parser() -> argparse.ArgumentParser:
         child.add_argument("--synthetic", action="store_true")
         child.add_argument("--json", action="store_true")
         child.add_argument("--verbose", action="store_true")
+    for child in (preview_parser, stage_parser):
+        child.add_argument(
+            "--offline",
+            action="store_true",
+            help="force the offline provider and refuse any remote request",
+        )
+        child.add_argument(
+            "--no-llm",
+            action="store_true",
+            help="disable model suggestions; deterministic compilation still runs",
+        )
+        child.add_argument(
+            "--max-cost",
+            type=int,
+            default=None,
+            metavar="MICROS",
+            help="explicit external-spend ceiling; only 0 is currently enforceable",
+        )
     stage_parser.add_argument("--consent", action="append", default=[], metavar="SHA256")
-    stage_parser.add_argument("--resume", action="store_true")
+    stage_parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="deprecated no-op; valid immutable drafts are always reused automatically",
+    )
     show_parser = compile_sub.add_parser("show", help="inspect one immutable staged draft")
     show_parser.add_argument("--proposal", required=True, metavar="PROPOSAL_ID")
     show_parser.add_argument("--version", type=int, required=True, metavar="N")
@@ -418,11 +501,11 @@ def build_parser() -> argparse.ArgumentParser:
         child.add_argument("--proposal", required=True, metavar="PROPOSAL_ID")
         child.add_argument("--version", type=int, required=True, metavar="N")
         child.add_argument("--digest", required=True, metavar="SHA256")
-        child.add_argument("--exclude", action="append", default=[], metavar="OP_ID")
-        child.add_argument("--reason", default=None)
         child.add_argument("--json", action="store_true")
         child.add_argument("--verbose", action="store_true")
         child.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+    reject_review.add_argument("--exclude", action="append", default=[], metavar="OP_ID")
+    reject_review.add_argument("--reason", default=None)
     for child in (stage_review, list_reviews):
         child.add_argument("--json", action="store_true")
         child.add_argument("--verbose", action="store_true")
@@ -499,6 +582,42 @@ def _print_doctor_text(report: DoctorReport) -> None:
     print("OK" if report.ok else f"FAILED ({report.error_code})")
 
 
+def _doctor_index_probe(root: Path, paths: XdgPaths, settings: Settings) -> tuple[Status, str | None]:
+    """Read-only index health relative to the current verified projection."""
+
+    index_result = compose_retrieval_index(paths, root)
+    if isinstance(index_result, Err):
+        return "failed", index_result.error.code
+    index = index_result.value
+    if not index.exists():
+        return "skipped", "INDEX_MISSING"
+    generation = index.generation()
+    if isinstance(generation, Err):
+        return "failed", generation.error.code
+    session = compose_knowledge_reader(root)
+    opened = session.open()
+    if isinstance(opened, Err):
+        return "failed", opened.error.code
+    try:
+        rules = _knowledge_rules(settings)
+        scanned = session.scan(rules)
+        if isinstance(scanned, Err):
+            return "failed", scanned.error.code
+        snapshot = load_knowledge_snapshot(
+            scanned.value, session, compose_parser(), session=session, rules=rules, retrieval=True
+        )
+        if isinstance(snapshot, Err):
+            return "failed", snapshot.error.code
+        view_result = build_retrieval_snapshot(snapshot.value)
+        if isinstance(view_result, Err):
+            return "failed", view_result.error.code
+        if generation.value != view_result.value.generation:
+            return "skipped", "INDEX_STALE"
+        return "ok", None
+    finally:
+        session.close()
+
+
 def _run_doctor(args: argparse.Namespace) -> int:
     clock = SystemClock()
     request_id = SystemIdFactory().new()
@@ -507,7 +626,13 @@ def _run_doctor(args: argparse.Namespace) -> int:
     sink = DiagnosticSink(sys.stderr, clock, request_id)
     if verbose:
         sink.emit("command_started", "debug", operation="doctor")
-    report = inspect(os.environ, Path.home(), args.vault, sys.platform)
+    report = inspect(
+        os.environ,
+        Path.home(),
+        args.vault,
+        sys.platform,
+        index_probe=_doctor_index_probe,
+    )
     if verbose:
         for check in report.checks:
             sink.emit(
@@ -527,6 +652,80 @@ def _run_doctor(args: argparse.Namespace) -> int:
     else:
         _print_doctor_text(report)
     return 0 if report.ok else exit_code_for(report.error_code)
+
+
+def _run_init(args: argparse.Namespace) -> int:
+    command = "init"
+    clock = SystemClock()
+    request_id = SystemIdFactory().new()
+    verbose = bool(args.verbose)
+    configure_logging(sys.stderr, verbose=verbose)
+    sink = DiagnosticSink(sys.stderr, clock, request_id)
+    if verbose:
+        sink.emit("command_started", "debug", operation=command)
+    requested = args.vault
+    if requested is None or not requested.is_absolute():
+        return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+    paths = discover(os.environ, Path.home())
+    if isinstance(paths, Err):
+        return _finish_error(command, args, paths.error, str(request_id), sink)
+    identity = identify_vault(requested)
+    if isinstance(identity, Err):
+        return _finish_error(command, args, identity.error, str(request_id), sink)
+    root = identity.value.root
+    isolated = check_isolated(paths.value, root)
+    if isinstance(isolated, Err):
+        return _finish_error(command, args, isolated.error, str(request_id), sink)
+    app_dirs = validate_app_dirs(paths.value)
+    if isinstance(app_dirs, Err):
+        return _finish_error(command, args, app_dirs.error, str(request_id), sink)
+    from knot_base.runtime.git_state import git_toplevel
+
+    top = git_toplevel(root)
+    if isinstance(top, Err):
+        return _finish_error(command, args, top.error, str(request_id), sink)
+    if top.value is None:
+        return _finish_error(command, args, Error("UNAVAILABLE"), str(request_id), sink)
+    if os.path.normpath(str(top.value)) != os.path.normpath(str(root)):
+        return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+    existing = load_settings(paths.value, None)
+    if isinstance(existing, Err):
+        return _finish_error(command, args, existing.error, str(request_id), sink)
+    selected = existing.value.vault_root
+    if selected is not None:
+        if os.path.normpath(str(selected)) == os.path.normpath(str(root)):
+            status = "unchanged"
+        else:
+            sink.emit("configuration_conflict", "warning", operation=command, error_code="INVALID_CONFIG")
+            return _finish_error(command, args, Error("INVALID_CONFIG"), str(request_id), sink)
+    elif args.dry_run:
+        status = "would_select"
+    else:
+        written = write_settings_vault(paths.value, root)
+        if isinstance(written, Err):
+            return _finish_error(command, args, written.error, str(request_id), sink)
+        status = "selected"
+    if verbose:
+        sink.emit("command_finished", "debug", operation=command)
+    payload = {
+        "schema_version": 1,
+        "ok": True,
+        "command": command,
+        "result": {
+            "status": status,
+            "vault_selected": True,
+            "dry_run": bool(args.dry_run),
+            "git_available": True,
+        },
+        "error": None,
+    }
+    if args.json:
+        _print_json(payload)
+    else:
+        print(f"status: {status}")
+        print("vault: git repository root")
+        print("OK")
+    return 0
 
 
 def _print_json(payload: dict[str, object]) -> None:
@@ -1579,6 +1778,12 @@ def _search_payload(view: RetrievalSnapshot, response: object) -> dict[str, obje
             }
             for candidate in response.exploratory
         ],
+        "coverage": {
+            "notes": len(view.notes),
+            "units": len(view.units),
+            "complete": view.coverage.complete,
+            "reasons": list(view.coverage.reasons),
+        },
         "context": None,
     }
     selection = response.context
@@ -1640,7 +1845,7 @@ def _print_search_text(view: RetrievalSnapshot, response: object) -> None:
 
 
 def _run_index_build(args: argparse.Namespace) -> int:
-    command = "index_build"
+    command = "index_refresh" if getattr(args, "index_command", None) == "refresh" else "index_build"
     clock = SystemClock()
     request_id = SystemIdFactory().new()
     verbose = bool(args.verbose)
@@ -1692,7 +1897,7 @@ def _run_index_build(args: argparse.Namespace) -> int:
             units=view.units,
             coverage=view.coverage,
             tags_by_note={meta.note_id: meta.tags for meta in view.notes},
-            rebuild=bool(args.rebuild),
+            rebuild=bool(getattr(args, "rebuild", False)),
             revalidate=revalidate,
         )
         if isinstance(built, Err):
@@ -1709,6 +1914,9 @@ def _run_index_build(args: argparse.Namespace) -> int:
             "removed": summary.removed,
             "unchanged": summary.unchanged,
             "units": summary.units,
+            "scanned": summary.scanned,
+            "reason": summary.reason,
+            "durability_uncertain": summary.durability_uncertain,
             "rebuilt": summary.rebuilt,
             "partial": summary.coverage.partial,
             "coverage_reasons": list(summary.coverage.reasons),
@@ -1871,12 +2079,17 @@ def _run_search(args: argparse.Namespace) -> int:
                 elapsed_ms=int((time.monotonic() - started) * 1000),
             )
         if args.json:
+            result = _search_payload(view, state)
+            result["model"] = {
+                "dense": "OFF" if args.dense == "off" else "UNAVAILABLE",
+                "generative": "DISABLED",
+            }
             _print_json(
                 {
                     "schema_version": 1,
                     "ok": True,
                     "command": command,
-                    "result": _search_payload(view, state),
+                    "result": result,
                     "error": None,
                 }
             )
@@ -2105,6 +2318,13 @@ def _run_compile(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         if profile.name == "deepseek" and not secret:
             return _finish_error(command, args, Error("UNAVAILABLE"), str(request_id), sink)
         provider = compose_llm(profile, secret)
+    if (args.offline or args.no_llm) and args.provider != "offline":
+        return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+    if args.max_cost is not None:
+        if args.max_cost < 0:
+            return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+        if args.max_cost > 0:
+            return _finish_error(command, args, Error("UNAVAILABLE"), str(request_id), sink)
     consents: list[ContentHash] = []
     if args.compile_command == "stage":
         for raw in args.consent:
@@ -2169,6 +2389,15 @@ def _run_compile(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             cache = CompilerCache(None, derived_reader)
         source_reader = compose_source_reader(derived_reader)
         parser_adapter = compose_parser()
+
+        def _index_ready() -> Result[None]:
+            generation = index.generation()
+            if isinstance(generation, Err):
+                return generation
+            if generation.value != view.generation:
+                return Err(Error("STALE_REVISION"))
+            return Ok(None)
+
         search = RetrievalQueries(
             view,
             index,
@@ -2190,6 +2419,7 @@ def _run_compile(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             provider=provider,
             secret=secret,
             allow_graph=bool(args.graph),
+            readiness=_index_ready,
         )
         if args.compile_command == "preview":
             preview = service.preview(request_result.value, use_inference=provider is not None)
@@ -2675,7 +2905,7 @@ def _run_knowledge(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
 
 
 def _run_vault(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
-    if args.vault_command == "inspect":
+    if args.vault_command in {"inspect", "scan"}:
         return _run_vault_inspect(args)
     if args.vault_command == "parse":
         return _run_vault_parse(args)
@@ -2683,11 +2913,14 @@ def _run_vault(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
         return _run_vault_structure(args)
     if args.vault_command == "ids":
         return _run_vault_ids(args)
+    if args.vault_command == "migrate-ids":
+        args.write_drafts = False
+        return _run_vault_ids(args)
     parser.error("vault requires a subcommand")
 
 
 def _run_source(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
-    if args.source_command == "import":
+    if args.source_command in {"import", "ingest"}:
         return _run_source_import(args)
     parser.error("source requires a subcommand")
 
@@ -2738,6 +2971,88 @@ def _review_baseline(
         inventory_digest=_inventory_paths_digest(inventory),
         retrieval_generation=_inventory_paths_digest(inventory).value,
     )
+
+
+def _compiler_observed_baseline(
+    root: Path,
+    paths: XdgPaths,
+    settings: Settings,
+    *,
+    git_head: str,
+    checkout: CheckoutBinding,
+) -> Result[ReviewBaseline]:
+    from knot_base.application.compiler_snapshot import compilation_policy_digest
+
+    session = compose_knowledge_reader(root)
+    opened = session.open()
+    if isinstance(opened, Err):
+        return opened
+    try:
+        rules = _knowledge_rules(settings)
+        scanned = session.scan(rules)
+        if isinstance(scanned, Err):
+            return scanned
+        snapshot = load_knowledge_snapshot(
+            scanned.value,
+            session,
+            compose_parser(),
+            session=session,
+            rules=rules,
+            retrieval=True,
+        )
+        if isinstance(snapshot, Err):
+            return snapshot
+        view_result = build_retrieval_snapshot(snapshot.value)
+        if isinstance(view_result, Err):
+            return view_result
+        view = view_result.value
+        index_result = compose_retrieval_index(paths, root)
+        if isinstance(index_result, Err):
+            return index_result
+        index = index_result.value
+        if not index.exists():
+            return err("UNAVAILABLE")
+        generation = index.generation()
+        if isinstance(generation, Err):
+            return generation
+        if generation.value != view.generation:
+            return err("STALE_REVISION")
+        context = view.knowledge.link_context
+        inventory = tuple(sorted({path for path, _entry in context.by_path})) if context is not None else ()
+        return ok(
+            ReviewBaseline(
+                base_revision=view.revision,
+                git_head=git_head,
+                policy_digest=compilation_policy_digest(CompilationLimits()),
+                checkout=checkout,
+                inventory_digest=inventory_paths_digest(inventory),
+                retrieval_generation=view.generation,
+            )
+        )
+    finally:
+        session.close()
+
+
+def _observe_review_baseline(
+    root: Path,
+    paths: XdgPaths,
+    settings: Settings,
+    origin: str,
+    *,
+    git_head: str,
+    inventory: object,
+    checkout: CheckoutBinding,
+) -> Result[ReviewBaseline]:
+    from knot_base.domain.vault import VaultInventory, inventory_digest
+
+    if not isinstance(inventory, VaultInventory):
+        return err("INTERNAL")
+    if origin == "compiler":
+        return _compiler_observed_baseline(root, paths, settings, git_head=git_head, checkout=checkout)
+    generic = _review_baseline(inventory, checkout, git_head)
+    if origin == "identity":
+        return ok(replace(generic, inventory_digest=inventory_digest(inventory)))
+    return ok(generic)
 
 
 def _review_readers(root: Path, paths: object, cache: CompilerCache) -> Result[ReviewReaders]:
@@ -2794,8 +3109,7 @@ def _live_session_for(
     change: object,
     *,
     inventory: object,
-    git_head: str,
-    checkout_binding: CheckoutBinding,
+    baseline: ReviewBaseline,
     cache: CompilerCache,
 ) -> Result[LiveVaultSession]:
     from knot_base.domain.reviewed_changes import ReviewedChangeSet
@@ -2858,12 +3172,12 @@ def _live_session_for(
 
     return ok(
         LiveVaultSession(
-            checkout=checkout_binding,
-            git_head=git_head,
-            base_revision=change.base_revision,
-            policy_digest=change.policy_digest,
-            inventory_digest=change.inventory_digest,
-            retrieval_generation=change.retrieval_generation,
+            checkout=baseline.checkout,
+            git_head=baseline.git_head,
+            base_revision=baseline.base_revision,
+            policy_digest=baseline.policy_digest,
+            inventory_digest=baseline.inventory_digest,
+            retrieval_generation=baseline.retrieval_generation,
             read=read_vault,
             read_blob=read_blob,
             note_ids=_note_ids(root, inventory),
@@ -2976,7 +3290,27 @@ def _run_proposals_stage(args: argparse.Namespace) -> int:
     readers_result = _review_readers(root, paths, writer_cache)
     if isinstance(readers_result, Err):
         return _review_error(command, args, readers_result.error)
-    baseline = _review_baseline(inventory.value, checkout_binding, git_head)
+    if args.origin == "compiler":
+        if args.proposal is None or args.draft_set is not None or args.manifest is not None:
+            return _review_error(command, args, Error("INVALID_ARGUMENT"))
+    elif args.origin == "identity":
+        if args.draft_set is None or args.proposal is not None or args.version is not None or args.manifest is not None:
+            return _review_error(command, args, Error("INVALID_ARGUMENT"))
+    elif args.origin == "operator" and (
+        args.manifest is None or args.proposal is not None or args.version is not None or args.draft_set is not None
+    ):
+        return _review_error(command, args, Error("INVALID_ARGUMENT"))
+    observed = _observe_review_baseline(
+        root,
+        paths,
+        settings,
+        args.origin,
+        git_head=git_head,
+        inventory=inventory.value,
+        checkout=checkout_binding,
+    )
+    if isinstance(observed, Err):
+        return _review_error(command, args, observed.error)
     selectors = ReviewSelectors(
         origin=args.origin,
         proposal_id=ProposalId(args.proposal) if args.proposal else None,
@@ -2984,19 +3318,16 @@ def _run_proposals_stage(args: argparse.Namespace) -> int:
         draft_set_digest=args.draft_set,
         manifest_bytes=args.manifest.read_bytes() if args.manifest is not None else None,
     )
-    loaded = load_review_origin(selectors, readers_result.value, baseline)
+    loaded = load_review_origin(selectors, readers_result.value, observed.value)
     if isinstance(loaded, Err):
         return _review_error(command, args, loaded.error)
     change = loaded.value.change
-    if args.origin == "compiler" and (change.checkout != checkout_binding or change.git_head != git_head):
-        return _review_error(command, args, Error("STALE_REVISION"))
     session = _live_session_for(
         root,
         paths,
         change,
         inventory=inventory.value,
-        git_head=change.git_head if args.origin == "compiler" else git_head,
-        checkout_binding=checkout_binding,
+        baseline=observed.value,
         cache=writer_cache,
     )
     if isinstance(session, Err):
@@ -3058,8 +3389,19 @@ def _run_proposals_stage(args: argparse.Namespace) -> int:
     )
 
 
+def _filter_diff_section(text: str, ordinal: int) -> str:
+    marker = f"=== {ordinal}: "
+    start = text.find(marker)
+    if start < 0:
+        return ""
+    following = text.find("\n=== ", start + 1)
+    return text[start:] if following < 0 else text[start : following + 1]
+
+
 def _run_proposals_show(args: argparse.Namespace, *, diff_only: bool = False) -> int:
     command = "proposals_diff" if diff_only else "proposals_show"
+    if getattr(args, "cursor", None) is not None:
+        return _review_error(command, args, Error("INVALID_ARGUMENT"))
     runtime = _review_runtime(args, command)
     if isinstance(runtime, int):
         return runtime
@@ -3071,14 +3413,39 @@ def _run_proposals_show(args: argparse.Namespace, *, diff_only: bool = False) ->
     if isinstance(bundle, Err):
         return _review_error(command, args, bundle.error)
     change, projection, _record = bundle.value
+    operation_selector = getattr(args, "operation", None)
+    selected_ordinal: int | None = None
+    if operation_selector is not None:
+        matched = [
+            operation
+            for operation in change.operations
+            if str(operation.ordinal) == operation_selector
+            or (operation.op_id is not None and operation.op_id.value == operation_selector)
+        ]
+        if not matched:
+            return _review_error(command, args, Error("NOT_FOUND"))
+        selected_ordinal = matched[0].ordinal
     if diff_only:
-        text = projection.diff
+        text = projection.diff if selected_ordinal is None else _filter_diff_section(projection.diff, selected_ordinal)
+        if selected_ordinal is not None and not text:
+            return _review_error(command, args, Error("NOT_FOUND"))
         if getattr(args, "json", False):
             return _review_success(command, args, {"diff": text}, [])
         print(text)
         return 0
     section = getattr(args, "section", None)
     payload = projection_payload(projection)
+    if selected_ordinal is not None:
+        raw_operations = payload.get("operations")
+        if isinstance(raw_operations, list):
+            payload = {
+                **payload,
+                "operations": [
+                    item
+                    for item in raw_operations
+                    if isinstance(item, dict) and item.get("ordinal") == selected_ordinal
+                ],
+            }
     if section == "structure":
         payload = {
             "proposal_id": projection.proposal_id,
@@ -3099,10 +3466,17 @@ def _run_proposals_show(args: argparse.Namespace, *, diff_only: bool = False) ->
         payload = {"audit": list(history.value) if isinstance(history, Ok) else []}
     if getattr(args, "json", False):
         return _review_success(command, args, payload, [])
+    if section is not None:
+        print(f"section: {section}")
+        for key, value in payload.items():
+            print(f"{key}: {json.dumps(value, ensure_ascii=False, sort_keys=True)}")
+        return 0
     print(f"proposal: {projection.proposal_id}")
     print(f"version: {projection.revision_number}")
     print(f"digest: {projection.review_digest.value}")
     for operation in projection.operations:
+        if selected_ordinal is not None and operation.ordinal != selected_ordinal:
+            continue
         print(f"operation: {operation.ordinal} {operation.kind} {operation.target} {operation.note_id or ''}")
     for risk in projection.risks:
         print(f"risk: {risk}")
@@ -3157,6 +3531,8 @@ def _run_proposals_reject(args: argparse.Namespace) -> int:
     if isinstance(bundle, Err):
         return _review_error(command, args, bundle.error)
     change, _projection, record = bundle.value
+    if review_digest(change).value != args.digest:
+        return _review_error(command, args, Error("APPROVAL_INVALID"))
     if args.exclude:
         subset = select_subset(change, frozenset(args.exclude))
         if isinstance(subset, Err):
@@ -3176,13 +3552,23 @@ def _run_proposals_reject(args: argparse.Namespace) -> int:
         if isinstance(reader_result, Err):
             return _review_error(command, args, reader_result.error)
         cache = CompilerCache(None, reader_result.value)
+        observed = _observe_review_baseline(
+            root,
+            paths,
+            _settings,
+            subset.value.origin_kind,
+            git_head=git_head,
+            inventory=inventory.value,
+            checkout=checkout_binding,
+        )
+        if isinstance(observed, Err):
+            return _review_error(command, args, observed.error)
         session = _live_session_for(
             root,
             paths,
             subset.value,
             inventory=inventory.value,
-            git_head=git_head,
-            checkout_binding=checkout_binding,
+            baseline=observed.value,
             cache=cache,
         )
         if isinstance(session, Err):
@@ -3301,13 +3687,23 @@ def _run_proposals_apply(args: argparse.Namespace) -> int:
                 return _review_error(command, args, cache_result.error)
             cache_store_apply, derived_reader_apply = cache_result.value
             cache = CompilerCache(cache_store_apply, derived_reader_apply)
+            observed = _observe_review_baseline(
+                root,
+                paths,
+                settings,
+                change.origin_kind,
+                git_head=observation.value.head,
+                inventory=inventory.value,
+                checkout=checkout_binding,
+            )
+            if isinstance(observed, Err):
+                return _review_error(command, args, observed.error)
             session = _live_session_for(
                 root,
                 paths,
                 change,
                 inventory=inventory.value,
-                git_head=observation.value.head,
-                checkout_binding=checkout_binding,
+                baseline=observed.value,
                 cache=cache,
             )
             if isinstance(session, Err):
@@ -3425,35 +3821,104 @@ def _terminal_phrase(prompt: str) -> str:
         _os.close(descriptor)
 
 
+_PROPOSAL_CURSOR_VERSION = 1
+
+
+def _head_revision(item: dict[str, object]) -> int:
+    value = item.get("revision_number")
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _proposal_worklist_digest(items: list[dict[str, object]]) -> str:
+    payload = [[str(item.get("proposal_id")), _head_revision(item), str(item.get("review_digest"))] for item in items]
+    encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    return hashlib.sha256(b"knot-base:proposal-worklist:v1\x00" + encoded).hexdigest()
+
+
+def _encode_proposal_cursor(offset: int, digest: str) -> str:
+    raw = json.dumps(
+        {"v": _PROPOSAL_CURSOR_VERSION, "o": offset, "d": digest},
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("ascii")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _decode_proposal_cursor(value: str) -> tuple[int, str] | None:
+    try:
+        padded = value + "=" * (-len(value) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
+    except (ValueError, UnicodeEncodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict) or set(payload) != {"v", "o", "d"}:
+        return None
+    if payload["v"] != _PROPOSAL_CURSOR_VERSION:
+        return None
+    offset = payload["o"]
+    digest = payload["d"]
+    if type(offset) is not int or offset < 0 or not isinstance(digest, str):
+        return None
+    return offset, digest
+
+
+def _run_proposals_list(args: argparse.Namespace) -> int:
+    command = "proposals_list"
+    runtime = _review_runtime(args, command)
+    if isinstance(runtime, int):
+        return runtime
+    state = _review_state(runtime.paths, runtime.root)
+    if isinstance(state, Err):
+        return _review_error(command, args, state.error)
+    heads = state.value.list_heads()
+    if isinstance(heads, Err):
+        return _review_error(command, args, heads.error)
+    proposals = sorted(
+        heads.value,
+        key=lambda item: (str(item.get("proposal_id", "")), _head_revision(item)),
+    )
+    digest = _proposal_worklist_digest(proposals)
+    offset = 0
+    restart = False
+    if args.cursor is not None:
+        decoded = _decode_proposal_cursor(args.cursor)
+        if decoded is None:
+            return _review_error(command, args, Error("INVALID_ARGUMENT"))
+        requested_offset, requested_digest = decoded
+        if requested_digest != digest:
+            restart = True
+        else:
+            offset = min(requested_offset, len(proposals))
+    limit = max(1, min(args.limit, 200))
+    page = proposals[offset : offset + limit]
+    next_offset = offset + len(page)
+    next_cursor = _encode_proposal_cursor(next_offset, digest) if next_offset < len(proposals) else None
+    result: dict[str, object] = {
+        "proposals": page,
+        "worklist_digest": digest,
+        "next_cursor": next_cursor,
+        "restart": restart,
+    }
+    if args.json:
+        _review_success(command, args, result, [])
+    elif not page:
+        print("proposals: none")
+    else:
+        for item in page:
+            proposal = item.get("proposal_id")
+            version = item.get("revision_number")
+            print(f"{proposal}@{version} {item.get('state')} {item.get('review_digest')}")
+        if restart:
+            print("cursor: worklist changed; restarted from the first page")
+    return 0
+
+
 def _run_proposals(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.proposals_command is None:
         parser.error("proposals requires a subcommand")
     if args.proposals_command == "stage":
         return _run_proposals_stage(args)
     if args.proposals_command == "list":
-        runtime = _review_runtime(args, "proposals_list")
-        if isinstance(runtime, int):
-            return runtime
-        state = _review_state(runtime.paths, runtime.root)
-        if isinstance(state, Err):
-            return _review_error("proposals_list", args, state.error)
-        heads = state.value.list_heads()
-        if isinstance(heads, Err):
-            return _review_error("proposals_list", args, heads.error)
-        proposals = list(heads.value)
-        limit = max(1, min(args.limit, 200))
-        page = proposals[:limit]
-        result: dict[str, object] = {"proposals": page, "cursor": None}
-        if args.json:
-            _review_success("proposals_list", args, result, [])
-        elif not page:
-            print("proposals: none")
-        else:
-            for item in page:
-                proposal = item.get("proposal_id")
-                version = item.get("revision_number")
-                print(f"{proposal}@{version} {item.get('state')} {item.get('review_digest')}")
-        return 0
+        return _run_proposals_list(args)
     if args.proposals_command == "show":
         return _run_proposals_show(args)
     if args.proposals_command == "diff":
@@ -3584,14 +4049,25 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         return _print_version()
     if args.command == "doctor":
         return _run_doctor(args)
+    if args.command == "init":
+        return _run_init(args)
     if args.command == "vault":
         return _run_vault(args, parser)
     if args.command == "source":
         return _run_source(args, parser)
     if args.command == "knowledge":
         return _run_knowledge(args, parser)
+    if args.command == "lint":
+        args.knowledge_command = "lint"
+        return _run_knowledge(args, parser)
+    if args.command == "review":
+        return _run_proposals_show(args)
     if args.command == "index":
         if args.index_command == "build":
+            args.rebuild = bool(getattr(args, "rebuild", False))
+            return _run_index_build(args)
+        if args.index_command == "refresh":
+            args.rebuild = False
             return _run_index_build(args)
         parser.error("index requires a subcommand")
     if args.command == "search":
@@ -3603,7 +4079,7 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.command == "proposals":
         return _run_proposals(args, parser)
     if args.command == "apply":
-        return _review_command_unavailable("apply", args, "UNAVAILABLE")
+        return _run_proposals_apply(args)
     if args.command == "recover":
         return _run_recover(args)
     if args.command == "eval":

@@ -203,7 +203,7 @@ def _validate_checkpoint(payload: dict[str, object], expected: ContentHash) -> R
         if not isinstance(body, dict) or not _payload_is_safe(body):
             return err("IO_FAILURE")
         expected_digest = digest_payload(
-            b"knot-base:compiler-checkpoint:v1\x00",
+            b"knot-base:compiler-checkpoint:v2\x00",
             {"stage": stage, "snapshot": snapshot_key, "payload": body},
         )
         if expected_digest.value != digest:
@@ -281,7 +281,7 @@ class CompilerCache:
         if self._store is None:
             return err("UNAVAILABLE")
         digest = digest_payload(
-            b"knot-base:compiler-checkpoint:v1\x00",
+            b"knot-base:compiler-checkpoint:v2\x00",
             {"stage": stage, "snapshot": str(snapshot_key), "payload": body},
         )
         payload = {
@@ -412,7 +412,7 @@ class CompilerCache:
 
 def checkpoint_payload_digest(stage: str, snapshot_key: SnapshotKey, payload: dict[str, object]) -> ContentHash:
     return digest_payload(
-        b"knot-base:compiler-checkpoint:v1\x00",
+        b"knot-base:compiler-checkpoint:v2\x00",
         {"stage": stage, "snapshot": str(snapshot_key), "payload": payload},
     )
 

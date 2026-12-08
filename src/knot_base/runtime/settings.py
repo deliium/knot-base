@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,7 +15,13 @@ from knot_base.domain.identity import VaultRelativePath
 from knot_base.domain.limits import MAX_CONFIG_EXCLUDES
 from knot_base.domain.results import Err, Ok, Result, err
 from knot_base.runtime.paths import XdgPaths
-from knot_base.runtime.safe_read import read_optional_config
+from knot_base.runtime.safe_read import open_root, read_optional_config
+from knot_base.runtime.transaction_fs import (
+    ensure_directory,
+    fsync_directory,
+    open_subdirectory,
+    write_noreplace,
+)
 
 MAX_CONFIG_BYTES = 64 * 1024
 ALLOWED_TOP_LEVEL = {"schema_version", "vault", "network", "compiler"}
@@ -229,3 +237,56 @@ def settings_to_public(settings: Settings) -> dict[str, Any]:
         "exclude_count": len(settings.exclude),
         "include_obsidian": settings.include_obsidian,
     }
+
+
+def _ensure_absolute_directory(path: Path) -> Result[None]:
+    if not path.is_absolute() or ".." in path.parts:
+        return err("INVALID_ARGUMENT")
+    try:
+        descriptor = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError:
+        return err("IO_FAILURE")
+    try:
+        for part in path.parts[1:]:
+            ensured = ensure_directory(descriptor, part)
+            if isinstance(ensured, Err):
+                return ensured
+            child = open_subdirectory(descriptor, part)
+            if isinstance(child, Err):
+                return child
+            os.close(descriptor)
+            descriptor = child.value
+        return Ok(None)
+    finally:
+        os.close(descriptor)
+
+
+def write_settings_vault(paths: XdgPaths, vault_root: Path) -> Result[str]:
+    """Atomically create ``config.toml`` selecting an existing vault root.
+
+    This never clobbers an existing file: re-selection is handled by the caller.
+    The write is limited to the vault root; no vault, Git or knowledge data is
+    initialized.
+    """
+
+    if not vault_root.is_absolute() or ".." in vault_root.parts:
+        return err("INVALID_ARGUMENT")
+    config_dir = paths.config
+    ensured = _ensure_absolute_directory(config_dir)
+    if isinstance(ensured, Err):
+        return ensured
+    encoded_root = json.dumps(str(vault_root), ensure_ascii=True)
+    content = f"schema_version = 1\n\n[vault]\nroot = {encoded_root}\n".encode()
+    try:
+        with open_root(config_dir) as descriptor:
+            written = write_noreplace(descriptor, "config.toml", content)
+            if isinstance(written, Err):
+                if written.error.code == "DESTINATION_CONFLICT":
+                    return err("INVALID_CONFIG")
+                return written
+            synced = fsync_directory(descriptor)
+            if isinstance(synced, Err):
+                return synced
+    except OSError:
+        return err("IO_FAILURE")
+    return Ok("written")

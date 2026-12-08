@@ -14,7 +14,7 @@ import pytest
 from knot_base import cli
 from knot_base.runtime import doctor as doctor_module
 
-CHECK_IDS = ["python", "linux", "xdg", "config", "vault", "network", "fts5"]
+CHECK_IDS = ["python", "linux", "xdg", "config", "vault", "network", "fts5", "index"]
 
 
 def snapshot(root: Path) -> dict[str, str]:
@@ -70,6 +70,7 @@ def test_doctor_without_config_is_success_and_read_only(tmp_path: Path) -> None:
         "vault": "skipped",
         "network": "skipped",
         "fts5": "ok",
+        "index": "skipped",
     }
     assert snapshot(tmp_path) == before
 
@@ -97,6 +98,7 @@ def test_doctor_with_valid_vault_and_opt_in(tmp_path: Path) -> None:
     assert statuses["vault"] == ("ok", None)
     assert statuses["network"] == ("skipped", "NOT_AVAILABLE")
     assert statuses["fts5"] == ("ok", None)
+    assert statuses["index"] == ("skipped", "INDEX_MISSING")
     assert snapshot(tmp_path) == before
 
 
@@ -198,3 +200,24 @@ def test_config_without_vault(tmp_path: Path, body: str, expected: dict[str, tup
     statuses = {check["id"]: (check["status"], check["code"]) for check in json.loads(stdout)["checks"]}
     for key, value in expected.items():
         assert statuses[key] == value
+
+
+def test_doctor_reports_current_and_stale_index_without_writes(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    note = vault / "Note.md"
+    note.write_text("# Note\n\nAlpha evidence.\n", encoding="utf-8")
+    write_config(tmp_path, f'schema_version = 1\n[vault]\nroot = "{vault}"\n')
+    assert invoke(["index", "build", "--vault", str(vault), "--json"], tmp_path)[0] == 0
+    before = snapshot(tmp_path)
+    code, stdout, _stderr = invoke(["doctor", "--json"], tmp_path)
+    assert code == 0
+    statuses = {check["id"]: (check["status"], check["code"]) for check in json.loads(stdout)["checks"]}
+    assert statuses["index"] == ("ok", None)
+    assert snapshot(tmp_path) == before
+
+    note.write_text("# Note\n\nChanged evidence.\n", encoding="utf-8")
+    code, stdout, _stderr = invoke(["doctor", "--json"], tmp_path)
+    assert code == 0
+    statuses = {check["id"]: (check["status"], check["code"]) for check in json.loads(stdout)["checks"]}
+    assert statuses["index"] == ("skipped", "INDEX_STALE")

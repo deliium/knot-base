@@ -307,6 +307,8 @@ def _identity_input(readers: ReviewReaders, digest: str, baseline: ReviewBaselin
         return err("IDENTITY_CONFLICT")
     if draft_set.inventory_digest != digest:
         return err("IDENTITY_CONFLICT")
+    if draft_set.base_git_head is None or draft_set.base_git_head != baseline.git_head:
+        return err("STALE_REVISION")
     operations: list[ReviewedOperation] = []
     for ordinal, draft in enumerate(draft_set.drafts):
         read = readers.read_vault(draft.path, MAX_OPERATOR_ATTACHMENT_BYTES)
@@ -391,6 +393,7 @@ class _IdentityDraft:
 @dataclass(frozen=True, slots=True)
 class _IdentityDraftSet:
     inventory_digest: str
+    base_git_head: str | None
     drafts: tuple[_IdentityDraft, ...]
 
 
@@ -399,6 +402,9 @@ def _identity_payload(payload: dict[str, object], digest: str) -> _IdentityDraft
         raise ValueError("unsupported identity draft set")
     if payload.get("inventory_digest") != digest:
         raise ValueError("identity digest mismatch")
+    raw_git_head = payload.get("base_git_head")
+    if raw_git_head is not None and (not isinstance(raw_git_head, str) or len(raw_git_head) not in {40, 64}):
+        raise ValueError("malformed identity baseline")
     raw_drafts = payload.get("drafts")
     if not isinstance(raw_drafts, list):
         raise ValueError("malformed identity drafts")
@@ -420,7 +426,11 @@ def _identity_payload(payload: dict[str, object], digest: str) -> _IdentityDraft
                 insertion_offset=int(item.get("insertion_offset", 0)),
             )
         )
-    return _IdentityDraftSet(inventory_digest=digest, drafts=tuple(drafts))
+    return _IdentityDraftSet(
+        inventory_digest=digest,
+        base_git_head=raw_git_head,
+        drafts=tuple(drafts),
+    )
 
 
 def _splice_identity(

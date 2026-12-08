@@ -7,18 +7,18 @@ in-memory virtual table to prove the local runtime actually exposes FTS5.
 from __future__ import annotations
 
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from knot_base.domain.results import Err, Ok, Result, err
-from knot_base.runtime.paths import check_isolated, discover, identify_vault, validate_app_dirs
+from knot_base.runtime.paths import XdgPaths, check_isolated, discover, identify_vault, validate_app_dirs
 from knot_base.runtime.settings import Settings, load_settings
 
 Status = Literal["ok", "skipped", "failed"]
 
-CHECK_IDS = ("python", "linux", "xdg", "config", "vault", "network", "fts5")
+CHECK_IDS = ("python", "linux", "xdg", "config", "vault", "network", "fts5", "index")
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,11 +69,16 @@ def _fts5_check() -> CheckResult:
     return CheckResult("fts5", "ok")
 
 
+IndexProbe = Callable[[Path, XdgPaths, Settings], tuple[Status, str | None]]
+
+
 def inspect(
     env: Mapping[str, str],
     home: Path,
     vault_override: Path | None,
     platform: str,
+    *,
+    index_probe: IndexProbe | None = None,
 ) -> DoctorReport:
     checks = [CheckResult(check_id, "skipped", "NOT_RUN") for check_id in CHECK_IDS]
 
@@ -105,6 +110,7 @@ def inspect(
 
     if settings.vault_root is None:
         checks[4] = CheckResult("vault", "skipped", "NO_VAULT_SELECTED")
+        checks[7] = CheckResult("index", "skipped", "NO_VAULT_SELECTED")
         return DoctorReport(tuple(checks), Ok(None))
 
     identity = identify_vault(settings.vault_root)
@@ -114,4 +120,9 @@ def inspect(
     if isinstance(isolation, Err):
         return _finish(checks, 4, isolation.error.code)
     checks[4] = CheckResult("vault", "ok")
+    if index_probe is None:
+        checks[7] = CheckResult("index", "skipped", "NOT_MEASURED")
+    else:
+        status, code = index_probe(identity.value.root, paths, settings)
+        checks[7] = CheckResult("index", status, code)
     return DoctorReport(tuple(checks), Ok(None))

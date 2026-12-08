@@ -510,6 +510,7 @@ class OutputNote:
     created: bool
     source_note_id: NoteId | None
     pieces: tuple[OutputPiece, ...] = ()
+    slot: str | None = None
 
     def __post_init__(self) -> None:
         if self.role not in NOTE_ROLES:

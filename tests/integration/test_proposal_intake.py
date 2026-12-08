@@ -285,3 +285,45 @@ def test_operator_manifest_requires_the_current_baseline(tmp_path: Path) -> None
     )
     assert isinstance(refused, Err)
     assert note
+
+
+def test_identity_intake_refuses_git_head_drift(tmp_path: Path) -> None:
+    root = tmp_path / "vault"
+    raw = _write_note(root, "notes/head.md", "---\nid: legacy\n---\nbody\n")
+    proposed = NoteId.parse("55555555-5555-4555-8555-555555555555")
+    digest = ContentHash.of_bytes(b"inventory").value
+    payload = {
+        "schema_version": 1,
+        "inventory_digest": digest,
+        "base_git_head": "b" * 40,
+        "no_apply": True,
+        "findings": [],
+        "drafts": [
+            {
+                "draft_id": "d" * 64,
+                "path": "notes/head.md",
+                "operation": "replace_id",
+                "current_id_raw": "legacy",
+                "proposed_note_id": str(proposed),
+                "insertion_offset": 0,
+                "base_note_hash": ContentHash.of_bytes(raw).value,
+                "base_inventory_digest": digest,
+                "base_git_head": "b" * 40,
+            }
+        ],
+    }
+    data = tmp_path / "data"
+    store = DerivedStore(data)
+    assert isinstance(store.write_json(CacheKey(f"drafts/identities/{digest}/set"), payload, max_bytes=65536), Ok)
+    readers = _readers(tmp_path, root)
+    moved = ReviewBaseline(
+        base_revision=Revision("a" * 64),
+        git_head="c" * 40,
+        policy_digest=ContentHash.of_bytes(b"policy"),
+        checkout=CheckoutBinding(VaultFingerprint("c" * 64), 1, 2),
+        inventory_digest=ContentHash.of_bytes(b"inventory"),
+        retrieval_generation="generation",
+    )
+    refused = load_review_origin(ReviewSelectors(origin="identity", draft_set_digest=digest), readers, moved)
+    assert isinstance(refused, Err)
+    assert refused.error.code == "STALE_REVISION"

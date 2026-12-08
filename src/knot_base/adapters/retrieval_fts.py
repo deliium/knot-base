@@ -33,7 +33,7 @@ from knot_base.domain.identity import (
     VaultFingerprint,
     VaultRelativePath,
 )
-from knot_base.domain.results import Ok, Result, err, ok
+from knot_base.domain.results import Err, Ok, Result, err, ok
 from knot_base.domain.retrieval_index import (
     BM25_WEIGHTS,
     INDEX_FORMAT_VERSION,
@@ -64,6 +64,7 @@ LOCK_WAIT_SECONDS = 0.25
 LOCK_RETRIES = 2
 SEARCH_DEADLINE_SECONDS = 1.0
 FEED_LIMIT = 100
+_LOGICAL_ORDER = "u.note_id, u.start_byte, u.end_byte, u.node_id, u.result_type"
 _HEADING_SEPARATOR = "\x1f"
 _TAG_SEPARATOR = "\x1f"
 
@@ -391,15 +392,22 @@ class FtsRetrievalIndex:
             return err("INVALID_ARGUMENT")
         try:
             with self._lock(exclusive=True, create=True):
-                needs_rebuild = rebuild or not self.exists() or not self._schema_current()
+                reason: str | None = "rebuild_requested" if rebuild else None
+                if not self.exists():
+                    reason = "missing"
+                elif not self._schema_current():
+                    reason = "schema_mismatch"
+                needs_rebuild = reason is not None
                 if not needs_rebuild:
                     try:
                         connection = self._connect_write(self._index_path)
                         if not self._quick_check(connection):
                             connection.close()
                             needs_rebuild = True
+                            reason = "corrupt"
                     except sqlite3.Error:
                         needs_rebuild = True
+                        reason = "corrupt"
                 if needs_rebuild:
                     return self._rebuild(
                         revision=revision,
@@ -409,6 +417,7 @@ class FtsRetrievalIndex:
                         tags_by_note=tags_by_note,
                         revalidate=revalidate,
                         started=started,
+                        reason=reason,
                     )
                 return self._incremental(
                     revision=revision,
@@ -418,6 +427,7 @@ class FtsRetrievalIndex:
                     tags_by_note=tags_by_note,
                     revalidate=revalidate,
                     started=started,
+                    reason=reason,
                 )
         except _LockBusy:
             return err("BUSY")
@@ -441,6 +451,57 @@ class FtsRetrievalIndex:
         finally:
             connection.close()
 
+    def _copy_database(self, source: Path, target: Path) -> Result[None]:
+        try:
+            source_fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except OSError:
+            return err("IO_FAILURE")
+        descriptor: int | None = None
+        try:
+            descriptor = os.open(
+                target,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                0o600,
+            )
+            while True:
+                chunk = os.read(source_fd, 256 * 1024)
+                if not chunk:
+                    break
+                written = 0
+                while written < len(chunk):
+                    written += os.write(descriptor, chunk[written:])
+            os.fsync(descriptor)
+        except OSError:
+            return err("IO_FAILURE")
+        finally:
+            os.close(source_fd)
+            if descriptor is not None:
+                os.close(descriptor)
+        return ok(None)
+
+    @staticmethod
+    def _remove_scratch(path: Path) -> None:
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
+        for suffix in ("-journal", "-wal", "-shm"):
+            with contextlib.suppress(OSError):
+                path.with_name(path.name + suffix).unlink(missing_ok=True)
+
+    def _sidecar_is_safe(self, path: Path) -> bool:
+        for suffix in ("-journal", "-wal", "-shm"):
+            candidate = path.with_name(path.name + suffix)
+            try:
+                metadata = os.lstat(candidate)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return False
+            if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+                return False
+            if metadata.st_size > 0:
+                return False
+        return True
+
     def _incremental(
         self,
         *,
@@ -451,26 +512,88 @@ class FtsRetrievalIndex:
         tags_by_note: Mapping[NoteId, tuple[str, ...]],
         revalidate: Callable[[], Result[None]] | None,
         started: float,
+        reason: str | None = None,
     ) -> Result[IndexBuildSummary]:
-        connection = self._connect_write(self._index_path)
-        added = updated = removed = unchanged = 0
+        if self._journal_present():
+            return err("RECOVERY_REQUIRED")
+        try:
+            reader = self._connect_read()
+            try:
+                existing = {
+                    row[0]: (row[1], row[2], int(row[3]))
+                    for row in reader.execute("SELECT note_id, note_hash, units_digest, units FROM note_fingerprints")
+                }
+                meta = reader.execute("SELECT value FROM meta WHERE key = 'generation'").fetchone()
+                current_generation = str(meta[0]) if meta else None
+                current_units = int(reader.execute("SELECT COUNT(*) FROM units").fetchone()[0])
+            finally:
+                reader.close()
+        except sqlite3.Error:
+            return err("RECOVERY_REQUIRED")
+        removed_ids = sorted(set(existing) - set(grouped))
+        changed_ids: list[str] = []
+        unchanged = 0
+        for note_id in sorted(grouped):
+            note_units = grouped[note_id]
+            digest = _units_digest(note_units)
+            note_hash = note_units[0].note_hash.value if note_units else ""
+            current = existing.get(note_id)
+            if current == (note_hash, digest, len(note_units)):
+                unchanged += 1
+            else:
+                changed_ids.append(note_id)
+        added = sum(1 for note_id in changed_ids if note_id not in existing)
+        updated = len(changed_ids) - added
+
+        def make_summary(units: int, *, durability_uncertain: bool = False) -> IndexBuildSummary:
+            return IndexBuildSummary(
+                generation=generation,
+                revision=revision,
+                backend=BACKEND,
+                added=added,
+                updated=updated,
+                removed=len(removed_ids),
+                unchanged=unchanged,
+                units=units,
+                elapsed_ms=int((time.monotonic() - started) * 1000),
+                rebuilt=False,
+                coverage=coverage,
+                scanned=len(grouped),
+                reason=reason,
+                durability_uncertain=durability_uncertain,
+            )
+
+        if not changed_ids and not removed_ids:
+            if current_generation == generation:
+                return ok(make_summary(current_units))
+            connection = self._connect_write(self._index_path)
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                self._write_meta(connection, generation, revision)
+                connection.execute("COMMIT")
+            except sqlite3.Error:
+                with contextlib.suppress(sqlite3.Error):
+                    connection.execute("ROLLBACK")
+                return err("RECOVERY_REQUIRED")
+            finally:
+                connection.close()
+            return ok(make_summary(current_units))
+
+        scratch = self._index_path.with_name(f".incremental-{os.getpid()}-{int(started * 1000)}.sqlite3")
+        if scratch.exists() or scratch.is_symlink():
+            return err("UNSAFE_PATH")
+        copied = self._copy_database(self._index_path, scratch)
+        if isinstance(copied, Err):
+            self._remove_scratch(scratch)
+            return copied
+        connection = self._connect_write(scratch)
+        total = current_units
         try:
             connection.execute("BEGIN IMMEDIATE")
-            existing = {
-                row[0]: (row[1], row[2], int(row[3]))
-                for row in connection.execute("SELECT note_id, note_hash, units_digest, units FROM note_fingerprints")
-            }
-            for note_id in sorted(set(existing) - set(grouped)):
+            for note_id in removed_ids:
                 self._delete_note(connection, note_id)
-                removed += 1
-            for note_id in sorted(grouped):
+            for note_id in changed_ids:
                 note_units = grouped[note_id]
-                digest = _units_digest(note_units)
-                note_hash = note_units[0].note_hash.value if note_units else ""
-                current = existing.get(note_id)
-                if current == (note_hash, digest, len(note_units)):
-                    unchanged += 1
-                    continue
                 self._delete_note(connection, note_id)
                 note_tags = tags_by_note.get(note_units[0].note_id, ())
                 tags = _TAG_SEPARATOR + _TAG_SEPARATOR.join(note_tags) + _TAG_SEPARATOR
@@ -480,49 +603,69 @@ class FtsRetrievalIndex:
                 connection.execute(
                     "INSERT OR REPLACE INTO note_fingerprints (note_id, note_hash, units_digest, units)"
                     " VALUES (?, ?, ?, ?)",
-                    (note_id, note_hash, digest, len(note_units)),
+                    (
+                        note_id,
+                        note_units[0].note_hash.value,
+                        _units_digest(note_units),
+                        len(note_units),
+                    ),
                 )
-                if current is None:
-                    added += 1
-                else:
-                    updated += 1
             self._write_meta(connection, generation, revision)
+            total = int(connection.execute("SELECT COUNT(*) FROM units").fetchone()[0])
+            if total > MAX_INDEX_UNITS:
+                connection.execute("ROLLBACK")
+                self._remove_scratch(scratch)
+                return err("INVALID_ARGUMENT")
             if revalidate is not None:
                 checked = revalidate()
                 if not isinstance(checked, Ok):
                     connection.execute("ROLLBACK")
+                    self._remove_scratch(scratch)
                     return err(checked.error.code)
             connection.execute("COMMIT")
-            total = int(connection.execute("SELECT COUNT(*) FROM units").fetchone()[0])
-            if total > MAX_INDEX_UNITS:
-                connection.execute("BEGIN IMMEDIATE")
-                self._delete_all(connection)
-                connection.execute("COMMIT")
-                return err("INVALID_ARGUMENT")
+            integrity = connection.execute("INSERT INTO units_fts (units_fts) VALUES ('integrity-check')")
+            integrity.close()
         except sqlite3.Error:
             with contextlib.suppress(sqlite3.Error):
                 connection.execute("ROLLBACK")
+            self._remove_scratch(scratch)
             return err("RECOVERY_REQUIRED")
         finally:
             connection.close()
-        size = self._index_path.stat().st_size
-        if size > MAX_INDEX_BYTES:
-            return err("INVALID_ARGUMENT")
-        return ok(
-            IndexBuildSummary(
-                generation=generation,
-                revision=revision,
-                backend=BACKEND,
-                added=added,
-                updated=updated,
-                removed=removed,
-                unchanged=unchanged,
-                units=total,
-                elapsed_ms=int((time.monotonic() - started) * 1000),
-                rebuilt=False,
-                coverage=coverage,
-            )
-        )
+        try:
+            if scratch.stat().st_size > MAX_INDEX_BYTES:
+                self._remove_scratch(scratch)
+                return err("INVALID_ARGUMENT")
+            descriptor = os.open(scratch, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+        except OSError:
+            self._remove_scratch(scratch)
+            return err("IO_FAILURE")
+        if revalidate is not None:
+            checked = revalidate()
+            if not isinstance(checked, Ok):
+                self._remove_scratch(scratch)
+                return err(checked.error.code)
+        if not self._sidecar_is_safe(self._index_path) or not self._sidecar_is_safe(scratch):
+            self._remove_scratch(scratch)
+            return err("RECOVERY_REQUIRED")
+        try:
+            scratch.replace(self._index_path)
+        except OSError:
+            self._remove_scratch(scratch)
+            return err("IO_FAILURE")
+        try:
+            directory = os.open(self._root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        except OSError:
+            return ok(make_summary(total, durability_uncertain=True))
+        return ok(make_summary(total))
 
     def _rebuild(
         self,
@@ -534,6 +677,7 @@ class FtsRetrievalIndex:
         tags_by_note: Mapping[NoteId, tuple[str, ...]],
         revalidate: Callable[[], Result[None]] | None,
         started: float,
+        reason: str | None = None,
     ) -> Result[IndexBuildSummary]:
         temporary = self._index_path.with_name(f".rebuild-{os.getpid()}-{int(started * 1000)}")
         if temporary.exists() or temporary.is_symlink():
@@ -615,6 +759,8 @@ class FtsRetrievalIndex:
                 elapsed_ms=int((time.monotonic() - started) * 1000),
                 rebuilt=True,
                 coverage=coverage,
+                scanned=len(grouped),
+                reason=reason,
             )
         )
 
@@ -696,7 +842,7 @@ class FtsRetrievalIndex:
             query = options.query.strip()
             statement = (
                 "SELECT u.rowid FROM units u WHERE (u.note_id = ? OR u.path = ? OR u.title = ?)"
-                f"{clause} ORDER BY u.rowid LIMIT {FEED_LIMIT}"
+                f"{clause} ORDER BY {_LOGICAL_ORDER} LIMIT {FEED_LIMIT}"
             )
             return [int(row[0]) for row in connection.execute(statement, [query, query, query, *params])]
         if feed == "lexical":
@@ -706,7 +852,8 @@ class FtsRetrievalIndex:
             weights = ", ".join(str(weight) for weight in BM25_WEIGHTS)
             statement = (
                 "SELECT u.rowid FROM units_fts JOIN units u ON u.rowid = units_fts.rowid"
-                f" WHERE units_fts MATCH ?{clause} ORDER BY bm25(units_fts, {weights}), u.rowid LIMIT {FEED_LIMIT}"
+                f" WHERE units_fts MATCH ?{clause} ORDER BY bm25(units_fts, {weights}), "
+                f"{_LOGICAL_ORDER} LIMIT {FEED_LIMIT}"
             )
             return [int(row[0]) for row in connection.execute(statement, [expression, *params])]
         if feed == "structural":
@@ -716,7 +863,8 @@ class FtsRetrievalIndex:
             weights = ", ".join(str(weight) for weight in BM25_WEIGHTS)
             statement = (
                 "SELECT u.rowid FROM units_fts JOIN units u ON u.rowid = units_fts.rowid"
-                f" WHERE units_fts MATCH ?{clause} ORDER BY bm25(units_fts, {weights}), u.rowid LIMIT {FEED_LIMIT}"
+                f" WHERE units_fts MATCH ?{clause} ORDER BY bm25(units_fts, {weights}), "
+                f"{_LOGICAL_ORDER} LIMIT {FEED_LIMIT}"
             )
             return [int(row[0]) for row in connection.execute(statement, [expression, *params])]
         if feed == "surface":
@@ -726,7 +874,7 @@ class FtsRetrievalIndex:
                 return []
             statement = (
                 "SELECT u.rowid FROM units_surface JOIN units u ON u.rowid = units_surface.rowid"
-                f" WHERE units_surface MATCH ?{clause} ORDER BY u.rowid LIMIT {FEED_LIMIT}"
+                f" WHERE units_surface MATCH ?{clause} ORDER BY {_LOGICAL_ORDER} LIMIT {FEED_LIMIT}"
             )
             return [int(row[0]) for row in connection.execute(statement, [expression, *params])]
         stems: list[str] = []
@@ -739,7 +887,7 @@ class FtsRetrievalIndex:
             return []
         statement = (
             "SELECT u.rowid FROM units_surface JOIN units u ON u.rowid = units_surface.rowid"
-            f" WHERE units_surface MATCH ?{clause} ORDER BY u.rowid LIMIT {FEED_LIMIT}"
+            f" WHERE units_surface MATCH ?{clause} ORDER BY {_LOGICAL_ORDER} LIMIT {FEED_LIMIT}"
         )
         return [int(row[0]) for row in connection.execute(statement, [expression, *params])]
 

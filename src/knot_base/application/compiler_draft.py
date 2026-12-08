@@ -9,12 +9,14 @@ from __future__ import annotations
 
 from knot_base.application.compiler_cache import CompilerCache
 from knot_base.application.compiler_lineage import evidence_mappings_for
+from knot_base.application.compiler_materialization import PriorOutput
 from knot_base.domain.changes import (
     Archive,
     ChangeSet,
     Create,
     Operation,
     ProposalVersion,
+    PublishMetadata,
     Replace,
     changeset_digest,
 )
@@ -28,6 +30,7 @@ from knot_base.domain.compilation import (
     ExistingArticle,
     InferencePreview,
     LoadedDraft,
+    OutputNote,
     RenderDraft,
     ReviewDecisionRecord,
     ReviewManifest,
@@ -221,16 +224,21 @@ def _build_operations(
     snapshot: CompilationSnapshot,
     render: RenderDraft,
     cache: CompilerCache,
+    *,
+    prior_outputs: tuple[PriorOutput, ...] = (),
+    lineage_records: tuple[tuple[VaultRelativePath, bytes], ...] = (),
 ) -> Result[tuple[Operation, ...]]:
     operations: list[Operation] = []
+    prior_by_note = {item.note_id: item for item in prior_outputs}
     overview = render.outputs[0]
-    overview_blob = cache.write_blob(overview.raw)
-    if isinstance(overview_blob, Err):
-        return overview_blob
+    source_changed = render.archive is not None
     if render.archive is not None:
         if not overview.created or snapshot.path is None:
             return err("INTERNAL")
-        operations.append(Create(target=overview.path, blob=overview_blob.value, note_id=overview.note_id))
+        blob = cache.write_blob(overview.raw)
+        if isinstance(blob, Err):
+            return blob
+        operations.append(Create(target=overview.path, blob=blob.value, note_id=overview.note_id))
         operations.append(
             Archive(
                 source=snapshot.path,
@@ -239,45 +247,84 @@ def _build_operations(
                 target=render.archive.path,
             )
         )
-    elif overview.created:
-        operations.append(Create(target=overview.path, blob=overview_blob.value, note_id=overview.note_id))
     else:
-        expected = _target_hash(snapshot, overview.note_id)
-        if expected is None:
-            return err("STALE_REVISION")
-        operations.append(
-            Replace(
-                target=overview.path,
-                expected_hash=expected,
-                expected_note_id=overview.note_id,
-                blob=overview_blob.value,
-            )
-        )
+        added = _note_operation(snapshot, overview, cache, prior_by_note)
+        if isinstance(added, Err):
+            return added
+        if added.value is not None:
+            operations.append(added.value)
+            if isinstance(added.value, Create) and snapshot.note_id is None:
+                source_changed = True
+            elif isinstance(added.value, Replace) and snapshot.path is not None:
+                source_changed = added.value.target == snapshot.path
     for note in render.outputs[1:]:
-        blob = cache.write_blob(note.raw)
-        if isinstance(blob, Err):
-            return blob
-        if note.created:
-            operations.append(Create(target=note.path, blob=blob.value, note_id=note.note_id))
-        else:
-            expected = _target_hash(snapshot, note.note_id)
-            if expected is None:
-                return err("STALE_REVISION")
-            operations.append(
-                Replace(
-                    target=note.path,
-                    expected_hash=expected,
-                    expected_note_id=note.note_id,
-                    blob=blob.value,
-                )
-            )
+        added = _note_operation(snapshot, note, cache, prior_by_note)
+        if isinstance(added, Err):
+            return added
+        if added.value is not None:
+            operations.append(added.value)
     original_target = archive_path_for(snapshot.raw_hash)
-    if original_target not in snapshot.inventory_paths:
+    if source_changed and original_target not in snapshot.inventory_paths:
         original_blob = cache.write_blob(snapshot.raw)
         if isinstance(original_blob, Err):
             return original_blob
         operations.append(Create(artifact="original", target=original_target, blob=original_blob.value))
+    for path, content in lineage_records:
+        blob = cache.write_blob(content)
+        if isinstance(blob, Err):
+            return blob
+        operations.append(PublishMetadata(target=path, blob=blob.value))
     return ok(tuple(operations))
+
+
+def _note_operation(
+    snapshot: CompilationSnapshot,
+    note: OutputNote,
+    cache: CompilerCache,
+    prior_by_note: dict[NoteId, PriorOutput],
+) -> Result[Operation | None]:
+    prior = prior_by_note.get(note.note_id)
+    if prior is not None:
+        if ContentHash.of_bytes(note.raw) == prior.content_hash:
+            return ok(None)
+        if note.note_id == snapshot.note_id and snapshot.raw_hash == prior.content_hash:
+            # The source is exactly the last approved overview. Do not rewrite it just
+            # because re-rendering adds an equivalent generated link annotation.
+            return ok(None)
+        if note.path != prior.path:
+            return err("DESTINATION_CONFLICT")
+        blob = cache.write_blob(note.raw)
+        if isinstance(blob, Err):
+            return blob
+        return ok(
+            Replace(
+                target=note.path,
+                expected_hash=prior.content_hash,
+                expected_note_id=note.note_id,
+                blob=blob.value,
+            )
+        )
+    if note.created:
+        blob = cache.write_blob(note.raw)
+        if isinstance(blob, Err):
+            return blob
+        return ok(Create(target=note.path, blob=blob.value, note_id=note.note_id))
+    expected = _target_hash(snapshot, note.note_id)
+    if expected is None:
+        return err("STALE_REVISION")
+    if expected == ContentHash.of_bytes(note.raw):
+        return ok(None)
+    blob = cache.write_blob(note.raw)
+    if isinstance(blob, Err):
+        return blob
+    return ok(
+        Replace(
+            target=note.path,
+            expected_hash=expected,
+            expected_note_id=note.note_id,
+            blob=blob.value,
+        )
+    )
 
 
 def stage_compilation(
@@ -289,16 +336,26 @@ def stage_compilation(
     decisions: tuple[TopicDecision, ...] | None = None,
     inference: InferencePreview | None = None,
     synthetic: bool = False,
+    prior_outputs: tuple[PriorOutput, ...] = (),
+    lineage_records: tuple[tuple[VaultRelativePath, bytes], ...] = (),
 ) -> Result[DraftOutcome]:
     if coverage.status == "blocked":
         return ok(DraftOutcome(status="blocked", report=coverage))
     if render.no_change:
         return ok(DraftOutcome(status="no_changes", report=coverage))
     report_hash = coverage.report_hash or coverage_report_hash(coverage)
-    operations_result = _build_operations(snapshot, render, cache)
+    operations_result = _build_operations(
+        snapshot,
+        render,
+        cache,
+        prior_outputs=prior_outputs,
+        lineage_records=lineage_records,
+    )
     if isinstance(operations_result, Err):
         return operations_result
     operations = operations_result.value
+    if not operations:
+        return ok(DraftOutcome(status="no_changes", report=coverage))
     proposal_id = cache.stable_proposal_id(snapshot)
     manifest = _manifest(render)
     review_manifest = _review_manifest(

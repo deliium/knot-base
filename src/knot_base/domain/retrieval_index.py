@@ -27,8 +27,8 @@ from knot_base.domain.retrieval import (
 from knot_base.domain.search_tokens import MAX_QUERY_BYTES, MAX_QUERY_TERMS
 from knot_base.domain.structure import SourceSpan
 
-RETRIEVAL_INDEX_SCHEMA_VERSION = 1
-INDEX_FORMAT_VERSION = "sqlite-fts5-v1"
+RETRIEVAL_INDEX_SCHEMA_VERSION = 2
+INDEX_FORMAT_VERSION = "sqlite-fts5-v2"
 SEGMENTATION_VERSION = "document-tree-units-v1"
 MAX_INDEX_UNITS = 100_000
 MAX_INDEX_BYTES = 512 * 1024 * 1024
@@ -281,12 +281,17 @@ class IndexBuildSummary:
     elapsed_ms: int
     rebuilt: bool = False
     coverage: IndexCoverage = field(default_factory=IndexCoverage)
+    scanned: int = 0
+    reason: str | None = None
+    durability_uncertain: bool = False
 
     def __post_init__(self) -> None:
         if not self.generation or not self.revision:
             raise ValueError("build summary requires a generation and revision")
-        if min(self.added, self.updated, self.removed, self.unchanged, self.units, self.elapsed_ms) < 0:
+        if min(self.added, self.updated, self.removed, self.unchanged, self.units, self.elapsed_ms, self.scanned) < 0:
             raise ValueError("build summary counts must be nonnegative")
+        if not isinstance(self.durability_uncertain, bool):
+            raise ValueError("durability_uncertain must be a boolean")
 
 
 @dataclass(frozen=True, slots=True)
