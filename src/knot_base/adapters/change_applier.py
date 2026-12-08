@@ -161,6 +161,13 @@ class VaultChangeApplier:
             state_root_id=self._state_root_id,
             steps=tuple(steps),
         )
+        required = sum(len(content) for content in postimages.values())
+        try:
+            stats = os.statvfs(self._root)
+            if stats.f_bavail * stats.f_frsize < required + 1024 * 1024:
+                return err("IO_FAILURE")
+        except OSError:
+            return err("IO_FAILURE")
         for ordinal, content in preimages.items():
             staged = self._journal.stage_preimage(transaction_id, ordinal, content)
             if isinstance(staged, Err):
