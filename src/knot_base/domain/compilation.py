@@ -32,7 +32,8 @@ from knot_base.domain.structure import DocumentTree, SourceSpan
 COMPILATION_SCHEMA_VERSION = 1
 COMPILER_VERSION = "compiler-v1"
 COVERAGE_SCHEMA_VERSION = 1
-DRAFT_SCHEMA_VERSION = 1
+DRAFT_SCHEMA_VERSION = 2
+SUPPORTED_DRAFT_SCHEMA_VERSIONS = frozenset({1, 2})
 TOPIC_TEXT_LIMIT = 320
 
 IdentityMode = Literal["continue", "archive"]
@@ -207,6 +208,7 @@ class CompilationSnapshot:
     raw: bytes
     raw_hash: ContentHash
     revision: Revision
+    retrieval_generation: str
     git_head: str
     checkout_binding: CheckoutBinding
     policy_digest: ContentHash
@@ -228,6 +230,8 @@ class CompilationSnapshot:
             raise ValueError("unsupported compilation schema version")
         if not self.git_head:
             raise ValueError("compilation snapshot requires a git head")
+        if not self.retrieval_generation:
+            raise ValueError("compilation snapshot requires a retrieval generation")
         if self.raw_hash != ContentHash.of_bytes(self.raw):
             raise ValueError("compilation snapshot bytes do not match their hash")
         if len(self.raw) > MAX_SUBJECT_BYTES:
@@ -677,6 +681,105 @@ class CompilationCheckpoint:
 
 
 @dataclass(frozen=True, slots=True)
+class ReviewDecisionRecord:
+    action: str
+    topic_key: str
+    target_note_id: NoteId | None
+    target_slot: str | None
+    reason: str
+    origin: str
+    status: str
+    source_ordinals: tuple[int, ...] = ()
+    evidence_ids: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.action not in ACTIONS:
+            raise ValueError("unknown review decision action")
+        if self.origin not in ORIGINS:
+            raise ValueError("unknown review decision origin")
+        if not self.topic_key.strip() or not self.reason.strip():
+            raise ValueError("review decisions require a topic and reason")
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewOutput:
+    note_id: NoteId
+    path: VaultRelativePath
+    role: NoteRole
+    content_hash: ContentHash
+    size: int
+    created: bool
+
+    def __post_init__(self) -> None:
+        if self.role not in NOTE_ROLES:
+            raise ValueError("unknown review output role")
+        if self.size < 0:
+            raise ValueError("review output size must be nonnegative")
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewManifest:
+    """Immutable producer evidence bound into one canonical manifest digest.
+
+    It records the exact selector, recipe/version, distinct retrieval generation,
+    inventory/policy bindings, ordered assets, outputs, decisions, link migrations and
+    report hash. It never authorizes application by itself.
+    """
+
+    schema_version: int
+    compiler_version: str
+    parser_version: str
+    importer_version: str
+    input_kind: str
+    input_note_id: NoteId | None
+    input_identity_mode: str | None
+    input_source_id: SourceId | None
+    subject_ref: str
+    subject_path: VaultRelativePath | None
+    subject_hash: ContentHash
+    snapshot_hash: ContentHash
+    vault_revision: Revision
+    retrieval_generation: str
+    inventory_digest: ContentHash
+    policy_digest: ContentHash
+    git_head: str
+    checkout_binding: CheckoutBinding
+    assets: tuple[AssetExpectation, ...]
+    outputs: tuple[ReviewOutput, ...]
+    decisions: tuple[ReviewDecisionRecord, ...]
+    link_migrations: tuple[LinkMigration, ...]
+    report_hash: ContentHash
+    inference_level: str
+    inference_requests: int
+    inference_model_family: str
+    manifest_hash: ContentHash
+
+    def __post_init__(self) -> None:
+        if self.schema_version != DRAFT_SCHEMA_VERSION:
+            raise ValueError("unsupported review manifest schema version")
+        if self.input_kind not in {"existing", "source"}:
+            raise ValueError("unknown review input kind")
+        if self.input_kind == "existing":
+            if self.input_note_id is None or self.input_identity_mode not in {"continue", "archive"}:
+                raise ValueError("existing input requires a note id and identity mode")
+            if self.input_source_id is not None:
+                raise ValueError("existing input cannot carry a source id")
+        else:
+            if self.input_source_id is None or self.input_note_id is not None:
+                raise ValueError("source input requires exactly one source id")
+            if self.input_identity_mode is not None:
+                raise ValueError("source input cannot carry an identity mode")
+        if not self.subject_ref.strip() or not self.retrieval_generation.strip():
+            raise ValueError("review manifest requires a subject and retrieval generation")
+        if len(self.outputs) > MAX_CHANGED_NOTES or len(self.assets) > MAX_ASSETS:
+            raise ValueError("review manifest exceeds its bounds")
+        if self.inference_level not in {"none", "suggestions", "unavailable"}:
+            raise ValueError("unknown inference level")
+        if self.inference_requests < 0:
+            raise ValueError("inference request count must be nonnegative")
+
+
+@dataclass(frozen=True, slots=True)
 class DraftEnvelope:
     schema_version: int
     version: ProposalVersion
@@ -686,16 +789,21 @@ class DraftEnvelope:
     snapshot_hash: ContentHash
     report_hash: ContentHash
     render_manifest: tuple[tuple[str, str], ...]
+    review_manifest: ReviewManifest | None = None
     previous_version_digest: ContentHash | None = None
     synthetic: bool = False
 
     def __post_init__(self) -> None:
-        if self.schema_version != DRAFT_SCHEMA_VERSION:
+        if self.schema_version not in SUPPORTED_DRAFT_SCHEMA_VERSIONS:
             raise ValueError("unsupported draft schema version")
         if not self.retrieval_generation:
             raise ValueError("draft envelopes require a retrieval generation")
         if self.render_manifest != tuple(sorted(self.render_manifest)):
             raise ValueError("render manifest entries must be sorted")
+        if self.schema_version >= 2 and self.review_manifest is None:
+            raise ValueError("schema 2 draft envelopes require a review manifest")
+        if self.schema_version == 1 and self.review_manifest is not None:
+            raise ValueError("schema 1 draft envelopes cannot carry a review manifest")
 
 
 @dataclass(frozen=True, slots=True)
@@ -744,6 +852,102 @@ class DraftOutcome:
 
 def proposal_id_for(snapshot_key: SnapshotKey) -> ProposalId:
     return ProposalId(f"compiler-{snapshot_key.value.value[:32]}")
+
+
+def inventory_paths_digest(paths: tuple[VaultRelativePath, ...]) -> ContentHash:
+    return digest_payload(
+        b"knot-base:compiler-inventory:v1\x00",
+        [path.value for path in paths],
+    )
+
+
+def review_manifest_payload(manifest: ReviewManifest) -> dict[str, object]:
+    return {
+        "schema_version": manifest.schema_version,
+        "compiler_version": manifest.compiler_version,
+        "parser_version": manifest.parser_version,
+        "importer_version": manifest.importer_version,
+        "input": {
+            "kind": manifest.input_kind,
+            "note_id": str(manifest.input_note_id) if manifest.input_note_id is not None else None,
+            "identity_mode": manifest.input_identity_mode,
+            "source_id": str(manifest.input_source_id) if manifest.input_source_id is not None else None,
+        },
+        "subject_ref": manifest.subject_ref,
+        "subject_path": manifest.subject_path.value if manifest.subject_path is not None else None,
+        "subject_hash": manifest.subject_hash.value,
+        "snapshot_hash": manifest.snapshot_hash.value,
+        "vault_revision": manifest.vault_revision,
+        "retrieval_generation": manifest.retrieval_generation,
+        "inventory_digest": manifest.inventory_digest.value,
+        "policy_digest": manifest.policy_digest.value,
+        "git_head": manifest.git_head,
+        "checkout": {
+            "fingerprint": manifest.checkout_binding.fingerprint.value,
+            "device": manifest.checkout_binding.device,
+            "inode": manifest.checkout_binding.inode,
+        },
+        "assets": [
+            [
+                asset.path.value,
+                asset.content_hash.value if asset.content_hash is not None else None,
+                asset.size,
+                asset.verified,
+                asset.opaque,
+                asset.source_ref,
+                asset.diagnostic,
+            ]
+            for asset in manifest.assets
+        ],
+        "outputs": [
+            [
+                str(output.note_id),
+                output.path.value,
+                output.role,
+                output.content_hash.value,
+                output.size,
+                output.created,
+            ]
+            for output in manifest.outputs
+        ],
+        "decisions": [
+            [
+                decision.action,
+                decision.topic_key,
+                str(decision.target_note_id) if decision.target_note_id is not None else None,
+                decision.target_slot,
+                decision.reason,
+                decision.origin,
+                decision.status,
+                list(decision.source_ordinals),
+                list(decision.evidence_ids),
+            ]
+            for decision in manifest.decisions
+        ],
+        "link_migrations": [
+            [
+                str(migration.old_note_id),
+                migration.old_path.value,
+                migration.old_anchor,
+                str(migration.new_note_id) if migration.new_note_id is not None else None,
+                migration.new_path.value,
+                migration.new_anchor,
+                migration.inbound_site,
+                migration.status,
+            ]
+            for migration in manifest.link_migrations
+        ],
+        "report_hash": manifest.report_hash.value,
+        "inference": {
+            "level": manifest.inference_level,
+            "requests": manifest.inference_requests,
+            "model_family": manifest.inference_model_family,
+        },
+    }
+
+
+def review_manifest_hash(manifest: ReviewManifest) -> ContentHash:
+    return digest_payload(b"knot-base:compiler-review-manifest:v2\x00", review_manifest_payload(manifest))
 
 
 def render_manifest_hash(entries: tuple[tuple[str, str], ...]) -> ContentHash:

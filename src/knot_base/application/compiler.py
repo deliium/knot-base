@@ -214,7 +214,7 @@ class CompilerService:
         analysed = self.analyse(request, use_inference=use_inference, consents=consents)
         if isinstance(analysed, Err):
             return analysed
-        snapshot, decisions, _inference = analysed.value
+        snapshot, decisions, inference = analysed.value
         allocations: dict[str, NoteId] = {}
         slots = {
             decision.target_slot
@@ -245,6 +245,8 @@ class CompilerService:
             rendered.value,
             coverage.value,
             self._cache,
+            decisions=decisions,
+            inference=inference,
             synthetic=synthetic,
         )
 

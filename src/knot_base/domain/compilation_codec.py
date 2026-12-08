@@ -24,15 +24,23 @@ from knot_base.domain.changes import (
 )
 from knot_base.domain.compilation import (
     COVERAGE_SCHEMA_VERSION,
-    DRAFT_SCHEMA_VERSION,
+    SUPPORTED_DRAFT_SCHEMA_VERSIONS,
+    AssetExpectation,
     CoverageCounters,
     CoverageReport,
     DraftEnvelope,
     LineageDestination,
     LineageRow,
+    LinkMigration,
+    NoteRole,
+    ReviewDecisionRecord,
+    ReviewManifest,
+    ReviewOutput,
     SnapshotKey,
     canonical_json,
     coverage_report_hash,
+    review_manifest_hash,
+    review_manifest_payload,
 )
 from knot_base.domain.identity import (
     BlobKey,
@@ -343,8 +351,190 @@ def _checkout_payload(binding: CheckoutBinding) -> dict[str, object]:
     return {"fingerprint": binding.fingerprint.value, "device": binding.device, "inode": binding.inode}
 
 
+def _checkout_from_payload(value: object) -> CheckoutBinding:
+    if not isinstance(value, dict) or set(value) != {"fingerprint", "device", "inode"}:
+        raise ValueError("malformed checkout binding")
+    return CheckoutBinding(
+        VaultFp(str(value["fingerprint"])),
+        int(value["device"]),
+        int(value["inode"]),
+    )
+
+
+def _manifest_from_payload(value: object) -> ReviewManifest:
+    if not isinstance(value, dict):
+        raise ValueError("malformed review manifest")
+    required = {
+        "schema_version",
+        "compiler_version",
+        "parser_version",
+        "importer_version",
+        "input",
+        "subject_ref",
+        "subject_path",
+        "subject_hash",
+        "snapshot_hash",
+        "vault_revision",
+        "retrieval_generation",
+        "inventory_digest",
+        "policy_digest",
+        "git_head",
+        "checkout",
+        "assets",
+        "outputs",
+        "decisions",
+        "link_migrations",
+        "report_hash",
+        "inference",
+    }
+    if set(value) != required:
+        raise ValueError("malformed review manifest")
+    inference_value = value["inference"]
+    if not isinstance(inference_value, dict) or set(inference_value) != {"level", "requests", "model_family"}:
+        raise ValueError("malformed review manifest inference")
+    input_value = value["input"]
+    if not isinstance(input_value, dict) or set(input_value) != {"kind", "note_id", "identity_mode", "source_id"}:
+        raise ValueError("malformed review manifest input")
+    raw_subject_path = value["subject_path"]
+    subject_path = VaultRelativePath(str(raw_subject_path)) if raw_subject_path is not None else None
+    assets_value = value["assets"]
+    if not isinstance(assets_value, list):
+        raise ValueError("malformed review manifest assets")
+    assets: list[AssetExpectation] = []
+    for item in assets_value:
+        if not isinstance(item, list) or len(item) != 7:
+            raise ValueError("malformed review manifest asset")
+        raw_hash, diagnostic = item[1], item[6]
+        assets.append(
+            AssetExpectation(
+                path=VaultRelativePath(str(item[0])),
+                content_hash=ContentHash(str(raw_hash)) if raw_hash is not None else None,
+                size=int(item[2]),
+                verified=bool(item[3]),
+                opaque=bool(item[4]),
+                source_ref=str(item[5]),
+                diagnostic=str(diagnostic) if diagnostic is not None else None,
+            )
+        )
+    outputs_value = value["outputs"]
+    if not isinstance(outputs_value, list):
+        raise ValueError("malformed review manifest outputs")
+    outputs = [
+        ReviewOutput(
+            note_id=NoteId(str(item[0])),
+            path=VaultRelativePath(str(item[1])),
+            role=cast(NoteRole, str(item[2])),
+            content_hash=ContentHash(str(item[3])),
+            size=int(item[4]),
+            created=bool(item[5]),
+        )
+        for item in outputs_value
+        if isinstance(item, list) and len(item) == 6
+    ]
+    if len(outputs) != len(outputs_value):
+        raise ValueError("malformed review manifest output")
+    decisions_value = value["decisions"]
+    if not isinstance(decisions_value, list):
+        raise ValueError("malformed review manifest decisions")
+    decisions = [
+        ReviewDecisionRecord(
+            action=str(item[0]),
+            topic_key=str(item[1]),
+            target_note_id=NoteId(str(item[2])) if item[2] is not None else None,
+            target_slot=str(item[3]) if item[3] is not None else None,
+            reason=str(item[4]),
+            origin=str(item[5]),
+            status=str(item[6]),
+            source_ordinals=tuple(int(value) for value in item[7]),
+            evidence_ids=tuple(str(value) for value in item[8]),
+        )
+        for item in decisions_value
+        if isinstance(item, list) and len(item) == 9
+    ]
+    if len(decisions) != len(decisions_value):
+        raise ValueError("malformed review manifest decision")
+    migrations_value = value["link_migrations"]
+    if not isinstance(migrations_value, list):
+        raise ValueError("malformed review manifest link migrations")
+    migrations = [
+        LinkMigration(
+            old_note_id=NoteId(str(item[0])),
+            old_path=VaultRelativePath(str(item[1])),
+            old_anchor=str(item[2]) if item[2] is not None else None,
+            new_note_id=NoteId(str(item[3])) if item[3] is not None else None,
+            new_path=VaultRelativePath(str(item[4])),
+            new_anchor=str(item[5]) if item[5] is not None else None,
+            inbound_site=str(item[6]),
+            status=cast(Literal["resolved", "pending", "blocked"], str(item[7])),
+        )
+        for item in migrations_value
+        if isinstance(item, list) and len(item) == 8
+    ]
+    if len(migrations) != len(migrations_value):
+        raise ValueError("malformed review manifest link migration")
+    manifest = ReviewManifest(
+        schema_version=int(value["schema_version"]),
+        compiler_version=str(value["compiler_version"]),
+        parser_version=str(value["parser_version"]),
+        importer_version=str(value["importer_version"]),
+        input_kind=str(input_value["kind"]),
+        input_note_id=NoteId(str(input_value["note_id"])) if input_value["note_id"] is not None else None,
+        input_identity_mode=str(input_value["identity_mode"]) if input_value["identity_mode"] is not None else None,
+        input_source_id=SourceId(str(input_value["source_id"])) if input_value["source_id"] is not None else None,
+        subject_ref=str(value["subject_ref"]),
+        subject_path=subject_path,
+        subject_hash=ContentHash(str(value["subject_hash"])),
+        snapshot_hash=ContentHash(str(value["snapshot_hash"])),
+        vault_revision=Revision(str(value["vault_revision"])),
+        retrieval_generation=str(value["retrieval_generation"]),
+        inventory_digest=ContentHash(str(value["inventory_digest"])),
+        policy_digest=ContentHash(str(value["policy_digest"])),
+        git_head=str(value["git_head"]),
+        checkout_binding=_checkout_from_payload(value["checkout"]),
+        assets=tuple(assets),
+        outputs=tuple(outputs),
+        decisions=tuple(decisions),
+        link_migrations=tuple(migrations),
+        report_hash=ContentHash(str(value["report_hash"])),
+        inference_level=str(inference_value["level"]),
+        inference_requests=int(inference_value["requests"]),
+        inference_model_family=str(inference_value["model_family"]),
+        manifest_hash=ContentHash("0" * 64),
+    )
+    recomputed = review_manifest_hash(manifest)
+    return ReviewManifest(
+        schema_version=manifest.schema_version,
+        compiler_version=manifest.compiler_version,
+        parser_version=manifest.parser_version,
+        importer_version=manifest.importer_version,
+        input_kind=manifest.input_kind,
+        input_note_id=manifest.input_note_id,
+        input_identity_mode=manifest.input_identity_mode,
+        input_source_id=manifest.input_source_id,
+        subject_ref=manifest.subject_ref,
+        subject_path=manifest.subject_path,
+        subject_hash=manifest.subject_hash,
+        snapshot_hash=manifest.snapshot_hash,
+        vault_revision=manifest.vault_revision,
+        retrieval_generation=manifest.retrieval_generation,
+        inventory_digest=manifest.inventory_digest,
+        policy_digest=manifest.policy_digest,
+        git_head=manifest.git_head,
+        checkout_binding=manifest.checkout_binding,
+        assets=manifest.assets,
+        outputs=manifest.outputs,
+        decisions=manifest.decisions,
+        link_migrations=manifest.link_migrations,
+        report_hash=manifest.report_hash,
+        inference_level=manifest.inference_level,
+        inference_requests=manifest.inference_requests,
+        inference_model_family=manifest.inference_model_family,
+        manifest_hash=recomputed,
+    )
+
+
 def envelope_to_payload(envelope: DraftEnvelope) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "schema_version": envelope.schema_version,
         "version": _version_payload(envelope),
         "change": changeset_to_payload(envelope.change),
@@ -358,6 +548,11 @@ def envelope_to_payload(envelope: DraftEnvelope) -> dict[str, object]:
         ),
         "synthetic": envelope.synthetic,
     }
+    if envelope.schema_version >= 2:
+        if envelope.review_manifest is None:
+            raise ValueError("schema 2 draft envelopes require a review manifest")
+        payload["review_manifest"] = review_manifest_payload(envelope.review_manifest)
+    return payload
 
 
 def encode_envelope(envelope: DraftEnvelope) -> bytes:
@@ -373,7 +568,7 @@ def decode_envelope(raw: bytes, *, limit: int = MAX_ENVELOPE_BYTES) -> DraftEnve
         raise ValueError("malformed draft envelope") from exc
     if not isinstance(payload, dict):
         raise ValueError("malformed draft envelope")
-    required = {
+    base_required = {
         "schema_version",
         "version",
         "change",
@@ -385,7 +580,11 @@ def decode_envelope(raw: bytes, *, limit: int = MAX_ENVELOPE_BYTES) -> DraftEnve
         "previous_version_digest",
         "synthetic",
     }
-    if set(payload) != required or payload["schema_version"] != DRAFT_SCHEMA_VERSION:
+    schema_version = payload.get("schema_version")
+    if type(schema_version) is not int or schema_version not in SUPPORTED_DRAFT_SCHEMA_VERSIONS:
+        raise ValueError("unsupported draft envelope")
+    required = base_required | ({"review_manifest"} if schema_version >= 2 else set())
+    if set(payload) != required:
         raise ValueError("unsupported draft envelope")
     version_value = payload["version"]
     if not isinstance(version_value, dict) or set(version_value) != {"proposal_id", "revision_number", "digest"}:
@@ -400,15 +599,7 @@ def decode_envelope(raw: bytes, *, limit: int = MAX_ENVELOPE_BYTES) -> DraftEnve
     change = changeset_from_payload(payload["change"])
     if changeset_digest(change) != version.digest:
         raise ValueError("change digest does not match the version")
-    checkout_value = payload["checkout_binding"]
-    if not isinstance(checkout_value, dict) or set(checkout_value) != {"fingerprint", "device", "inode"}:
-        raise ValueError("malformed checkout binding")
-    fingerprint_value = checkout_value["fingerprint"]
-    checkout = CheckoutBinding(
-        VaultFp(str(fingerprint_value)),
-        int(checkout_value["device"]),
-        int(checkout_value["inode"]),
-    )
+    checkout = _checkout_from_payload(payload["checkout_binding"])
     manifest_value = payload["render_manifest"]
     if not isinstance(manifest_value, list):
         raise ValueError("malformed render manifest")
@@ -418,8 +609,9 @@ def decode_envelope(raw: bytes, *, limit: int = MAX_ENVELOPE_BYTES) -> DraftEnve
             raise ValueError("malformed render manifest entry")
         manifest.append((item[0], item[1]))
     previous = payload["previous_version_digest"]
+    review_manifest = _manifest_from_payload(payload["review_manifest"]) if schema_version >= 2 else None
     envelope = DraftEnvelope(
-        schema_version=DRAFT_SCHEMA_VERSION,
+        schema_version=schema_version,
         version=version,
         change=change,
         checkout_binding=checkout,
@@ -427,6 +619,7 @@ def decode_envelope(raw: bytes, *, limit: int = MAX_ENVELOPE_BYTES) -> DraftEnve
         snapshot_hash=ContentHash(str(payload["snapshot_hash"])),
         report_hash=ContentHash(str(payload["report_hash"])),
         render_manifest=tuple(manifest),
+        review_manifest=review_manifest,
         previous_version_digest=ContentHash(str(previous)) if previous is not None else None,
         synthetic=bool(payload["synthetic"]),
     )

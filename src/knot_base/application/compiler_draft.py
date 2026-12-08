@@ -19,13 +19,23 @@ from knot_base.domain.changes import (
     changeset_digest,
 )
 from knot_base.domain.compilation import (
+    COMPILER_VERSION,
+    DRAFT_SCHEMA_VERSION,
     CompilationSnapshot,
     CoverageReport,
     DraftEnvelope,
     DraftOutcome,
+    ExistingArticle,
+    InferencePreview,
     LoadedDraft,
     RenderDraft,
+    ReviewDecisionRecord,
+    ReviewManifest,
+    ReviewOutput,
+    TopicDecision,
     coverage_report_hash,
+    inventory_paths_digest,
+    review_manifest_hash,
 )
 from knot_base.domain.compilation_codec import (
     MAX_REPORT_JSON_BYTES,
@@ -60,8 +70,126 @@ def _report_key(report_hash: ContentHash) -> CacheKey:
 def _manifest(render: RenderDraft) -> tuple[tuple[str, str], ...]:
     entries = [(f"{note.note_id}:{note.role}", ContentHash.of_bytes(note.raw).value) for note in render.outputs]
     if render.archive is not None:
-        entries.append((f"{render.archive.note_id}:archive", ContentHash.of_bytes(render.archive.raw).value))
+        archive = render.archive
+        entries.append((f"{archive.note_id}:{archive.role}", ContentHash.of_bytes(archive.raw).value))
     return tuple(sorted(entries))
+
+
+def _review_manifest(
+    snapshot: CompilationSnapshot,
+    render: RenderDraft,
+    coverage: CoverageReport,
+    *,
+    report_hash: ContentHash,
+    decisions: tuple[TopicDecision, ...] | None,
+    inference: InferencePreview | None,
+) -> ReviewManifest:
+    outputs = [
+        ReviewOutput(
+            note_id=note.note_id,
+            path=note.path,
+            role=note.role,
+            content_hash=ContentHash.of_bytes(note.raw),
+            size=len(note.raw),
+            created=note.created,
+        )
+        for note in render.outputs
+    ]
+    if render.archive is not None:
+        outputs.append(
+            ReviewOutput(
+                note_id=render.archive.note_id,
+                path=render.archive.path,
+                role=render.archive.role,
+                content_hash=ContentHash.of_bytes(render.archive.raw),
+                size=len(render.archive.raw),
+                created=render.archive.created,
+            )
+        )
+    if decisions is None:
+        decision_records: tuple[ReviewDecisionRecord, ...] = ()
+    else:
+        decision_records = tuple(
+            ReviewDecisionRecord(
+                action=decision.action,
+                topic_key=decision.topic_key,
+                target_note_id=decision.target_note_id,
+                target_slot=decision.target_slot,
+                reason=decision.reason,
+                origin=decision.origin,
+                status=decision.status,
+                source_ordinals=decision.source_ordinals,
+                evidence_ids=decision.evidence_ids,
+            )
+            for decision in decisions
+        )
+    if inference is None:
+        inference_level = "none"
+        inference_requests = 0
+        inference_model_family = "none"
+    else:
+        inference_level = "suggestions"
+        inference_requests = len(inference.attempts)
+        inference_model_family = inference.profile
+    input_kind = "existing" if isinstance(snapshot.input, ExistingArticle) else "source"
+    manifest = ReviewManifest(
+        schema_version=DRAFT_SCHEMA_VERSION,
+        compiler_version=COMPILER_VERSION,
+        parser_version=snapshot.parser_version,
+        importer_version=snapshot.importer_version,
+        input_kind=input_kind,
+        input_note_id=snapshot.input.note_id if isinstance(snapshot.input, ExistingArticle) else None,
+        input_identity_mode=snapshot.input.identity_mode if isinstance(snapshot.input, ExistingArticle) else None,
+        input_source_id=None if isinstance(snapshot.input, ExistingArticle) else snapshot.input.source_id,
+        subject_ref=snapshot.subject_ref,
+        subject_path=snapshot.path,
+        subject_hash=snapshot.raw_hash,
+        snapshot_hash=snapshot.key.value,
+        vault_revision=snapshot.revision,
+        retrieval_generation=snapshot.retrieval_generation,
+        inventory_digest=inventory_paths_digest(snapshot.inventory_paths),
+        policy_digest=snapshot.policy_digest,
+        git_head=snapshot.git_head,
+        checkout_binding=snapshot.checkout_binding,
+        assets=render.assets or snapshot.assets,
+        outputs=tuple(outputs),
+        decisions=decision_records,
+        link_migrations=render.link_migrations,
+        report_hash=report_hash,
+        inference_level=inference_level,
+        inference_requests=inference_requests,
+        inference_model_family=inference_model_family,
+        manifest_hash=ContentHash("0" * 64),
+    )
+    return ReviewManifest(
+        schema_version=manifest.schema_version,
+        compiler_version=manifest.compiler_version,
+        parser_version=manifest.parser_version,
+        importer_version=manifest.importer_version,
+        input_kind=manifest.input_kind,
+        input_note_id=manifest.input_note_id,
+        input_identity_mode=manifest.input_identity_mode,
+        input_source_id=manifest.input_source_id,
+        subject_ref=manifest.subject_ref,
+        subject_path=manifest.subject_path,
+        subject_hash=manifest.subject_hash,
+        snapshot_hash=manifest.snapshot_hash,
+        vault_revision=manifest.vault_revision,
+        retrieval_generation=manifest.retrieval_generation,
+        inventory_digest=manifest.inventory_digest,
+        policy_digest=manifest.policy_digest,
+        git_head=manifest.git_head,
+        checkout_binding=manifest.checkout_binding,
+        assets=manifest.assets,
+        outputs=manifest.outputs,
+        decisions=manifest.decisions,
+        link_migrations=manifest.link_migrations,
+        report_hash=manifest.report_hash,
+        inference_level=manifest.inference_level,
+        inference_requests=manifest.inference_requests,
+        inference_model_family=manifest.inference_model_family,
+        manifest_hash=review_manifest_hash(manifest),
+    )
 
 
 def _target_hash(snapshot: CompilationSnapshot, note_id: NoteId) -> ContentHash | None:
@@ -158,6 +286,8 @@ def stage_compilation(
     coverage: CoverageReport,
     cache: CompilerCache,
     *,
+    decisions: tuple[TopicDecision, ...] | None = None,
+    inference: InferencePreview | None = None,
     synthetic: bool = False,
 ) -> Result[DraftOutcome]:
     if coverage.status == "blocked":
@@ -171,6 +301,14 @@ def stage_compilation(
     operations = operations_result.value
     proposal_id = cache.stable_proposal_id(snapshot)
     manifest = _manifest(render)
+    review_manifest = _review_manifest(
+        snapshot,
+        render,
+        coverage,
+        report_hash=report_hash,
+        decisions=decisions,
+        inference=inference,
+    )
     if not operations:
         return ok(DraftOutcome(status="no_changes", report=coverage))
     change = ChangeSet(
@@ -184,7 +322,7 @@ def stage_compilation(
         evidence_mappings=evidence_mappings_for(snapshot, coverage),
         issues=(
             *coverage.issues,
-            Issue("COMPILER_REVIEW_MANIFEST", "info", report_hash.value),
+            Issue("COMPILER_REVIEW_MANIFEST", "info", review_manifest.manifest_hash.value),
         ),
     )
     digest = changeset_digest(change)
@@ -224,14 +362,15 @@ def stage_compilation(
             version_number = max(existing_numbers, default=0) + 1
             previous = ContentHash(str(versions[-1]["digest"])) if versions else None
             envelope = DraftEnvelope(
-                schema_version=1,
+                schema_version=DRAFT_SCHEMA_VERSION,
                 version=_proposal_version(proposal_id, version_number, change),
                 change=change,
                 checkout_binding=snapshot.checkout_binding,
-                retrieval_generation=snapshot.revision,
+                retrieval_generation=snapshot.retrieval_generation,
                 snapshot_hash=snapshot.key.value,
                 report_hash=report_hash,
                 render_manifest=manifest,
+                review_manifest=review_manifest,
                 previous_version_digest=previous,
                 synthetic=synthetic,
             )
@@ -328,7 +467,18 @@ def load_compiler_draft(
         return err("IO_FAILURE")
     if envelope.version.proposal_id != proposal_id:
         return err("IO_FAILURE")
+    if envelope.version.revision_number != selected.get("version"):
+        return err("IO_FAILURE")
     if version_number is not None and envelope.version.revision_number != version_number:
+        return err("IO_FAILURE")
+    if selected.get("digest") != envelope.version.digest.value:
+        return err("IO_FAILURE")
+    if selected.get("report") != envelope.report_hash.value:
+        return err("IO_FAILURE")
+    selected_index = versions.index(selected)
+    expected_previous = versions[selected_index - 1].get("digest") if selected_index > 0 else None
+    previous = envelope.previous_version_digest.value if envelope.previous_version_digest is not None else None
+    if previous != expected_previous:
         return err("IO_FAILURE")
     report_raw = cache.read_json(_report_key(envelope.report_hash), limit=MAX_REPORT_JSON_BYTES)
     if isinstance(report_raw, Err):
@@ -347,6 +497,44 @@ def load_compiler_draft(
             verified = cache.read_blob(blob_ref)
             if isinstance(verified, Err):
                 return verified
+    if envelope.schema_version >= 2:
+        manifest = envelope.review_manifest
+        if manifest is None:
+            return err("IO_FAILURE")
+        try:
+            if review_manifest_hash(manifest) != manifest.manifest_hash:
+                return err("IO_FAILURE")
+        except ValueError:
+            return err("IO_FAILURE")
+        if (
+            manifest.report_hash != envelope.report_hash
+            or manifest.snapshot_hash != envelope.snapshot_hash
+            or manifest.retrieval_generation != envelope.retrieval_generation
+            or manifest.checkout_binding != envelope.checkout_binding
+        ):
+            return err("IO_FAILURE")
+        if (
+            manifest.git_head != envelope.change.git_head
+            or manifest.vault_revision != envelope.change.base_revision
+            or manifest.policy_digest != envelope.change.policy_digest
+            or manifest.report_hash != report.report_hash
+        ):
+            return err("IO_FAILURE")
+        manifest_issues = [issue for issue in envelope.change.issues if issue.code == "COMPILER_REVIEW_MANIFEST"]
+        if len(manifest_issues) != 1 or manifest_issues[0].subject_ref != manifest.manifest_hash.value:
+            return err("IO_FAILURE")
+        expected_render = sorted(
+            (f"{output.note_id}:{output.role}", output.content_hash.value) for output in manifest.outputs
+        )
+        if tuple(expected_render) != envelope.render_manifest:
+            return err("IO_FAILURE")
+        output_hashes = {output.note_id: output.content_hash for output in manifest.outputs}
+        for operation in envelope.change.operations:
+            if isinstance(operation, (Create, Replace)) and operation.artifact == "note":
+                note_id = operation.note_id if isinstance(operation, Create) else operation.expected_note_id
+                expected_hash = output_hashes.get(note_id) if note_id is not None else None
+                if expected_hash is None or expected_hash != operation.blob.content_hash:
+                    return err("IO_FAILURE")
     return ok(LoadedDraft(envelope=envelope, report=report))
 
 
