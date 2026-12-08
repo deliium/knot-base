@@ -164,3 +164,33 @@ def test_cache_transfer_between_clones_and_corruption_fallback(tmp_path: Path) -
     code, stdout, _stderr = invoke(["cache", "populate", "--note", str(ATLAS_ID), "--json"], home_b)
     assert code != 0
     assert json.loads(stdout)["error"]["code"] in {"IO_FAILURE", "DESTINATION_CONFLICT"}
+
+
+def test_cache_hit_and_fallback_are_consumed_by_search_diagnostics(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    vault = tmp_path / "vault"
+    shutil.copytree(COMPILER_VAULT, vault)
+    cache = _repo(tmp_path / "cache")
+    _config(home, vault, cache)
+
+    code, _stdout, stderr = invoke(["index", "build", "--vault", str(vault), "--json"], home)
+    assert code == 0, stderr
+    code, stdout, stderr = invoke(["search", "Atlas", "--level", "l1", "--vault", str(vault), "--json"], home)
+    assert code == 0, stderr
+    rows = json.loads(stdout)["result"]["source_block_coverage"]
+    assert rows and all(row["source"] == "miss" for row in rows)
+
+    code, _stdout, stderr = invoke(["cache", "populate", "--note", str(ATLAS_ID), "--json"], home)
+    assert code == 0, stderr
+    code, stdout, stderr = invoke(["search", "Atlas", "--level", "l1", "--vault", str(vault), "--json"], home)
+    assert code == 0, stderr
+    rows = json.loads(stdout)["result"]["source_block_coverage"]
+    assert any(row["source"] == "hit" for row in rows)
+
+    payload = next((cache / "objects").rglob("payload.json"))
+    payload.write_bytes(b"corrupt")
+    code, stdout, stderr = invoke(["search", "Atlas", "--level", "l1", "--vault", str(vault), "--json"], home)
+    assert code == 0, stderr
+    rows = json.loads(stdout)["result"]["source_block_coverage"]
+    assert any(row["source"] == "fallback" for row in rows)

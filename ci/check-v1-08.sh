@@ -72,6 +72,28 @@ git -C "$VAULT" push -q -u origin main
 "$KB_BIN" sync verify --vault "$VAULT" --json >"$WORK/sync.json" || { cat "$WORK/sync.json"; exit 1; }
 "$KB_BIN" cache status --vault "$VAULT" --json >"$WORK/cache.json"
 
+CLONE_B="$WORK/clone-b"
+HOME_B="$WORK/home-b"
+XDG_CONFIG_HOME_B="$WORK/config-b"
+XDG_CACHE_HOME_B="$WORK/cache-b"
+XDG_DATA_HOME_B="$WORK/data-b"
+XDG_STATE_HOME_B="$WORK/state-b"
+mkdir -p "$HOME_B" "$XDG_CONFIG_HOME_B" "$XDG_CACHE_HOME_B" "$XDG_DATA_HOME_B" "$XDG_STATE_HOME_B"
+git clone -q --no-local --branch main "$BARE" "$CLONE_B"
+env HOME="$HOME_B" XDG_CONFIG_HOME="$XDG_CONFIG_HOME_B" XDG_CACHE_HOME="$XDG_CACHE_HOME_B" \
+  XDG_DATA_HOME="$XDG_DATA_HOME_B" XDG_STATE_HOME="$XDG_STATE_HOME_B" \
+  "$KB_BIN" index build --vault "$CLONE_B" --json >"$WORK/build-b.json"
+env HOME="$HOME_B" XDG_CONFIG_HOME="$XDG_CONFIG_HOME_B" XDG_CACHE_HOME="$XDG_CACHE_HOME_B" \
+  XDG_DATA_HOME="$XDG_DATA_HOME_B" XDG_STATE_HOME="$XDG_STATE_HOME_B" \
+  "$KB_BIN" sync verify --vault "$CLONE_B" --json >"$WORK/sync-b.json"
+env HOME="$HOME_B" XDG_CONFIG_HOME="$XDG_CONFIG_HOME_B" XDG_CACHE_HOME="$XDG_CACHE_HOME_B" \
+  XDG_DATA_HOME="$XDG_DATA_HOME_B" XDG_STATE_HOME="$XDG_STATE_HOME_B" \
+  "$KB_BIN" search Atlas --level l1 --vault "$CLONE_B" --json >"$WORK/search-b.json"
+if [ "$(git -C "$CLONE_B" branch --format='%(refname:short)')" != "main" ]; then
+  echo "unexpected Git branch in second clone" >&2
+  exit 1
+fi
+
 BUNDLE="$ROOT/tests/fixtures/evaluation/v1"
 "$KB_BIN" eval run --bundle "$BUNDLE" --subset smoke --suite baseline --json >"$WORK/eval.json"
 RUN_ID="$("$KB_PYTHON" -c 'import json,sys; print(json.load(sys.stdin)["result"]["run_id"])' <<<"$(cat "$WORK/eval.json")")"
@@ -88,6 +110,9 @@ assert sync["relation"] == "equal" and sync["clean"] is True, sync
 assert sync["index_state"] == "ok", sync
 cache = json.loads((work / "cache.json").read_text())["result"]
 assert cache["state"] == "disabled", cache
+sync_b = json.loads((work / "sync-b.json").read_text())["result"]
+assert sync_b["relation"] == "equal" and sync_b["clean"] is True, sync_b
+assert json.loads((work / "search-b.json").read_text())["result"]["hits"], "second clone search"
 refresh = json.loads((work / "refresh.json").read_text())["result"]
 assert refresh["rebuilt"] is False, refresh
 assert refresh["scanned"] >= 1, refresh

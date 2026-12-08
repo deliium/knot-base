@@ -14,12 +14,14 @@ durable knowledge write.
 ```text
 kb --help
 kb version
+kb init --vault ABSOLUTE_PATH [--dry-run] [--json]
 kb doctor [--vault ABSOLUTE_PATH] [--json] [--verbose]
-kb vault inspect --vault ABSOLUTE_PATH [--json] [--links] [--include-obsidian]
+kb vault inspect|scan --vault ABSOLUTE_PATH [--json] [--links] [--include-obsidian]
 kb vault parse --vault ABSOLUTE_PATH --path RELATIVE_PATH [--json] [--require-tree]
 kb vault structure --vault ABSOLUTE_PATH [--json] [--rebuild] [--prune]
 kb vault ids --vault ABSOLUTE_PATH [--json] [--write-drafts]
-kb source import --file ABSOLUTE_PATH [--media-type auto|markdown|html|text|pdf|docx] [--dry-run] [--json]
+kb vault migrate-ids --vault ABSOLUTE_PATH --dry-run [--json]
+kb source import|ingest --file ABSOLUTE_PATH [--media-type auto|markdown|html|text|pdf|docx] [--dry-run] [--json]
 kb knowledge lint --vault ABSOLUTE_PATH [--json]
 kb knowledge resolve QUERY [--origin NOTE_UUID] --vault ABSOLUTE_PATH [--json]
 kb knowledge path FROM TO --vault ABSOLUTE_PATH [--type KIND] [--direction out|in|both] [--json]
@@ -29,6 +31,7 @@ kb knowledge provenance EVIDENCE_UUID [--excerpt] --vault ABSOLUTE_PATH [--json]
 kb knowledge export --vault ABSOLUTE_PATH
 kb knowledge check-import --vault ABSOLUTE_PATH [--json] < envelope.json
 kb index build --vault ABSOLUTE_PATH [--rebuild] [--dense off|local] [--json]
+kb index refresh --vault ABSOLUTE_PATH [--dense off|local] [--json]
 kb search QUERY --vault ABSOLUTE_PATH [--level l0|l1|l2|l3] [--limit N] [--graph]
           [--note UUID] [--path REL] [--tag TAG] [--origin UUID] [--context-tokens N] [--json]
 kb graph path --from ENDPOINT --to ENDPOINT --vault ABSOLUTE_PATH [--max-hops N] [--json]
@@ -37,8 +40,12 @@ kb compile preview --vault ABSOLUTE_PATH (--note UUID [--identity continue|archi
 kb compile stage   ... [--consent SHA256 ...] [--resume] [--json]
 kb compile show    --proposal ID --version N [--vault ABSOLUTE_PATH] [--json] [--report | --note UUID]
 kb proposals stage|list|show|diff|approve|reject|apply ...
+kb review --proposal ID --version N [--section structure|coverage|assets|links|audit]
+kb lint --vault ABSOLUTE_PATH [--json]
 kb apply --proposal ID --version N --digest SHA256 --vault ABSOLUTE_PATH
 kb recover --transaction ID (--status|--rollback|--finalize) --vault ABSOLUTE_PATH
+kb sync verify --vault ABSOLUTE_PATH [--json]
+kb cache status|populate|gc [--dry-run] --vault ABSOLUTE_PATH [--json]
 kb eval run --corpus kb-eval-v1 --bundle ABSOLUTE_PATH [--subset smoke|medium] [--suite baseline|hhkr|compiler] [--profile native-baseline] [--json]
 kb eval report RUN_ID [--format json|markdown]
 kb eval compare BASE_RUN_ID CANDIDATE_RUN_ID [--format json|markdown]
@@ -164,6 +171,7 @@ git symbolic-ref --short HEAD   # must print: main
 - [`docs/evaluation.md`](docs/evaluation.md) — offline evaluation corpus, metrics, receipts and CLI
 - [`docs/evaluation-candidate-qualification.md`](docs/evaluation-candidate-qualification.md) — optional candidate admission state
 - [`docs/cli-and-sync.md`](docs/cli-and-sync.md) — v1 CLI walkthrough, two-repo sync and portable cache
+- [`docs/obsidian-integration.md`](docs/obsidian-integration.md) — future Obsidian/ACP/MCP boundary
 - [`docs/v1-03-v1-04-handoff.md`](docs/v1-03-v1-04-handoff.md) — predecessor verification
 - [`docs/examples/`](docs/examples/) — example local configuration
 

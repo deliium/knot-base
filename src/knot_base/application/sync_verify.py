@@ -11,6 +11,9 @@ def build_verification(
     index_state: str,
     pending_proposals: int,
     recovery_required: bool,
+    uuid_issue_count: int | None,
+    reference_issue_count: int | None,
+    issues_complete: bool,
 ) -> SyncVerification:
     return SyncVerification(
         relation=observation.relation,
@@ -20,7 +23,9 @@ def build_verification(
         index_state=index_state,
         pending_proposals=max(0, pending_proposals),
         recovery_required=recovery_required,
-        complete=observation.complete,
+        complete=observation.complete and issues_complete,
+        uuid_issue_count=uuid_issue_count,
+        reference_issue_count=reference_issue_count,
     )
 
 

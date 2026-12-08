@@ -11,8 +11,8 @@ revision.
 | Field | Value |
 |---|---|
 | Branch | `main` |
-| Revision | `15cff4909d0f2c5f8a0f5ac88cd7f985d978af94` |
-| Worktree | clean except the untracked plan bundle `.ai-factory/plans/v1-08-cli-sync-release-readiness/` |
+| Revision | `ad46c64` baseline plus the v1-08 remediation working tree |
+| Worktree | clean baseline; remediation changes reviewed before the follow-up commit |
 | Interpreter | CPython 3.12.14 |
 | Platform | Linux 6.18.66-1-lts x86_64 |
 | Date recorded | 2026-12-08 |
@@ -38,7 +38,7 @@ status is superseded by ADR 0009.
 
 | Gate | Command | Result |
 |---|---|---|
-| Full source suite | `.venv/bin/python -m pytest -q` | PASS — 839 passed, 2 skipped (release-only installed/FTS5-profile assertions) |
+| Full source suite | `.venv/bin/python -m pytest -q` | PASS — 889 passed, 2 skipped (release-only installed/FTS5-profile assertions) |
 | v1-02 demo | `bash ci/check-v1-02.sh` | PASS |
 | v1-03 demo | `bash ci/check-v1-03.sh` | PASS |
 | v1-04 demo | `bash ci/check-v1-04.sh` | PASS |
@@ -119,9 +119,9 @@ than treated as evidence; ambiguous slot claims return `IDENTITY_CONFLICT`.
 
 | Gate | Command | Result |
 |---|---|---|
-| Retrieval index parity, stale/corrupt/failure handling | `pytest tests/integration/test_retrieval_index.py` | PASS |
-| Retrieval CLI and refresh | `pytest tests/integration/test_retrieval_cli.py tests/integration/test_cli_workflow.py` | PASS |
-| Doctor index state (current / stale / missing) | `pytest tests/integration/test_doctor.py` | PASS — 14 tests |
+| Retrieval index parity, stale/corrupt/failure handling | `pytest tests/integration/test_retrieval_index.py` | PASS — includes unit-cap, unsafe-sidecar and duplicate-UUID diagnostics |
+| Retrieval CLI and refresh | `pytest tests/integration/test_retrieval_cli.py tests/integration/test_cli_workflow.py` | PASS — diagnostics expose tree/graph/index schema and source-block coverage |
+| Doctor index state (current / stale / missing) | `pytest tests/integration/test_doctor.py` | PASS — next-action guidance |
 | v1-04 demo | `bash ci/check-v1-04.sh` | PASS |
 
 The index schema and format were bumped to `2` / `sqlite-fts5-v2`, so older readers are
@@ -138,11 +138,11 @@ orchestration and reports scanned/reused/changed groups and a rebuild reason. `k
 
 | Gate | Command | Result |
 |---|---|---|
-| Portable cache contract and store | `pytest tests/unit/test_portable_cache.py tests/property/test_portable_cache_properties.py` | PASS |
-| Cache CLI, transfer and corruption fallback | `pytest tests/integration/test_cache_cli.py` | PASS — 4 tests |
-| Read-only convergence observation | `pytest tests/integration/test_sync_verify.py` | PASS |
-| Two independent clones | `pytest tests/integration/test_two_clone_workflow.py` | PASS |
-| Offline v1-08 demo | `bash ci/check-v1-08.sh` | PASS |
+| Portable cache contract and store | `pytest tests/unit/test_portable_cache.py tests/property/test_portable_cache_properties.py` | PASS — typed hit, untyped-put refusal, corruption fallback |
+| Cache CLI, transfer and corruption fallback | `pytest tests/integration/test_cache_cli.py` | PASS — search consumes hit/miss/fallback diagnostics |
+| Read-only convergence observation | `pytest tests/integration/test_sync_verify.py` | PASS — divergence, no tracking ref, UUID/reference counts, denied-Git shim |
+| Two independent clones | `pytest tests/integration/test_two_clone_workflow.py` | PASS — UUID-preserving rename, hierarchy/asset changes, typed relation, stale approval, divergence, cache mode |
+| Offline v1-08 demo | `bash ci/check-v1-08.sh` | PASS — two clones plus isolated XDG |
 
 The optional cache is disabled by default and requires an explicit private `main` Git
 checkout plus a reviewed 64-hex scope ID. Objects are canonical `manifest.json` +
@@ -156,13 +156,19 @@ dry-run only. `sync verify` observes `HEAD` versus the last locally observed
 | Gate | Command | Result |
 |---|---|---|
 | Wheel build | `.venv/bin/python -m build --wheel --no-isolation` | PASS — `knot_base-0.1.0-py3-none-any.whl` |
+| Sdist build and wheel parity | `python -m build --sdist`, extract, rebuild wheel | PASS — direct and sdist-derived wheels are byte-identical |
 | Wheel SHA-256 | `sha256sum` | `1f2abe8f958be17838d56501b6aaa84e9223bd36f56f6b4378e691aff536fb9d` |
 | Installed runtime | CPython 3.12.14 venv, `pip install --no-index` | PASS |
-| Installed demo | `KB_BIN=... KB_PYTHON=... bash ci/check-v1-08.sh` | PASS |
+| Installed demos | `KB_BIN=... KB_PYTHON=... bash ci/check-v1-0{2..8}.sh` | PASS locally; CI wiring added |
+| Release evidence envelope | `tools/release_evidence.py create` / `check` | PASS in unit tests; qualified host runs remain operator-run |
 
 This is a local pinned install, not a reviewed wheelhouse or network-isolated host run.
-Installed SBOM, both target distro families, exact runtime provenance and the
-first-party `CC0-1.0` disposition remain **UNKNOWN** operator release gates.
+`ci/check-linux.sh` now builds sdist and wheel twice, runs installed demos v1-02..v1-08,
+and publishes a canonical per-host envelope through `tools/release_evidence.py` when
+`KB_EVIDENCE_DIR`, `KB_SOURCE_SHA`, `KB_ARCHIVE` and `KB_HOST_FAMILY` are supplied.
+Readiness still requires required gates to pass on both `arch` and `debian` host families;
+installed SBOM, exact runtime provenance and the first-party `CC0-1.0` disposition remain
+**UNKNOWN** operator release gates.
 
 ## Release matrix
 
@@ -171,11 +177,28 @@ integrations are never promoted by an aggregate status.
 
 | Area | Status | Evidence |
 |---|---|---|
-| Predecessor source gates (v1-01–07) | PASS (local) | 862 tests, 2 release-only skips; all seven demos pass |
+| Predecessor source gates (v1-01–07) | PASS (local) | 889 tests, 2 release-only skips; all seven demos (v1-02–v1-08) pass |
 | Policy and license inputs | PASS (local) / UNKNOWN (release) | ADR 0009 FTS5 admission; wheelhouse, SBOM and `CC0-1.0` disposition remain operator gates |
 | Offline CLI authoring workflow | PASS (local) | Command surface, live bindings, rich apply and fresh-XDG repeat pass; installed evidence remains Phase 5 |
 | Incremental HHKR refresh | PASS (local) | Index refresh, logical ranking and doctor index state pass; installed evidence remains Phase 5 |
-| Portable cache and two-device Git convergence | PASS (local) | Cache contract/store/CLI/transfer and two-clone convergence pass |
+| Portable cache and two-device Git convergence | PASS (local) | Cache contract/store/CLI/transfer, search hit/fallback and two-clone convergence pass |
+| Cross-device hazard matrix | PASS (local) | UUID-preserving rename, hierarchy/asset change, typed relation, stale approval, divergence and cache-mode scenarios pass |
+| Release evidence gate | PASS (local) / UNKNOWN (qualified) | Envelope tooling and readiness lattice tested; qualified host envelopes unrun |
 | Installed artifact / reproduction | PASS (local) / UNKNOWN (qualified) | Local 3.12 wheel install and installed v1-08 demo; reviewed wheelhouse/namespace runs unrun |
-| User docs and v2 boundary | PASS (local) | `docs/cli-and-sync.md`, README and architecture updated |
+| User docs and v2 boundary | PASS (local) | `docs/cli-and-sync.md`, `docs/obsidian-integration.md`, README and architecture updated |
 | SPDX/SBOM and dependency closure | UNKNOWN | Operator wheelhouse and installed SBOM not present |
+
+## Residual risks and known limitations
+
+- **Qualified release evidence remains UNKNOWN:** no reviewed wheelhouse, network-isolated
+  host run, Arch/Debian install matrix or installed SPDX/SBOM has been captured here.
+  Envelopes are per-host; a single host can never make `check` ready.
+- **Licensing:** first-party `CC0-1.0` redistribution disposition is unresolved; no public
+  OSI-claim is made. SQLite/FTS5 remains the narrow ADR 0009 public-domain exception.
+- **Concurrency:** devices are single-writer by recommendation. Concurrent approvals,
+  merges or cache publications are not a distributed lock; the operator must rebaseline
+  after a pull.
+- **Optional capabilities:** dense embeddings, L2/L3 retrieval, external LLM providers,
+  PDF/DOCX adapters and candidate frameworks remain `NOT TESTED` or `UNAVAILABLE`.
+- **Human judgment:** mechanical checks prove preservation and safety assertions, not
+  editorial completeness or semantic equivalence of a refactor.

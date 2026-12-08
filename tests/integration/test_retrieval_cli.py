@@ -61,6 +61,14 @@ def test_index_build_then_search_and_graph_are_offline(tmp_path: Path) -> None:
     assert result["hits"]
     assert result["hits"][0]["citation"]["note_hash"]
     assert result["context"]["rendered"]
+    assert result["coverage"]["documents"] >= 1
+    assert result["coverage"]["trees"] >= 1
+    assert result["coverage"]["tree_schema_version"] == 1
+    assert result["coverage"]["graph_relations"] >= 1
+    assert result["coverage"]["graph_schema_version"] == 2
+    assert result["coverage"]["index_schema_version"] == 2
+    assert result["source_block_coverage"]
+    assert result["model"]["generative"] == "DISABLED"
 
     code, stdout, stderr = invoke(
         [

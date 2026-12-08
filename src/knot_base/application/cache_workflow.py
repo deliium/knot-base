@@ -21,6 +21,10 @@ class TypedCacheWriter(Protocol):
     def put_typed(self, inputs: PortableCacheInputsV1, payload: bytes) -> Result[BlobRef]: ...
 
 
+class TypedCacheReader(Protocol):
+    def get_typed(self, inputs: PortableCacheInputsV1) -> Result[bytes | None]: ...
+
+
 @dataclass(frozen=True, slots=True)
 class ProtectedBlockStats:
     counts: tuple[tuple[str, int], ...]
@@ -108,6 +112,80 @@ def cache_inputs(
     except ValueError:
         return err("INVALID_ARGUMENT")
     return ok(inputs)
+
+
+def decode_protected_stats(payload: bytes) -> Result[ProtectedBlockStats]:
+    try:
+        decoded = json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return err("CACHE_CORRUPT")
+    if not isinstance(decoded, dict):
+        return err("CACHE_CORRUPT")
+    expected = {"schema_version", "artifact", "counts", "bytes", "complete"}
+    if set(decoded) != expected:
+        return err("CACHE_CORRUPT")
+    if decoded["schema_version"] != PORTABLE_STATS_SCHEMA_VERSION or decoded["artifact"] != PORTABLE_STATS_ARTIFACT:
+        return err("CACHE_CORRUPT")
+    if not isinstance(decoded["complete"], bool):
+        return err("CACHE_CORRUPT")
+    counts: dict[str, int] = {}
+    totals: dict[str, int] = {}
+    for name, target in (("counts", counts), ("bytes", totals)):
+        raw = decoded[name]
+        if not isinstance(raw, dict):
+            return err("CACHE_CORRUPT")
+        for key, value in raw.items():
+            if (
+                not isinstance(key, str)
+                or not key
+                or not isinstance(value, int)
+                or isinstance(value, bool)
+                or value < 0
+            ):
+                return err("CACHE_CORRUPT")
+            target[key] = value
+    return ok(
+        ProtectedBlockStats(
+            counts=tuple(sorted(counts.items())),
+            bytes_by_kind=tuple(sorted(totals.items())),
+            complete=decoded["complete"],
+        )
+    )
+
+
+def read_protected_stats(
+    cache: TypedCacheReader | None,
+    view: RetrievalSnapshot,
+    note_id: NoteId,
+    *,
+    scope_id: str,
+    include_obsidian: bool,
+) -> Result[tuple[ProtectedBlockStats, str]]:
+    """Read optional coverage from the cache or compute it locally.
+
+    A disabled, missing, mismatched or corrupt cache never fails the caller: the
+    result falls back to deterministic local computation and reports why. A valid
+    hit skips local statistics work entirely.
+    """
+
+    def local(state: str) -> Result[tuple[ProtectedBlockStats, str]]:
+        computed = protected_block_stats(view, note_id)
+        return ok((computed.value, state)) if isinstance(computed, Ok) else computed
+
+    if cache is None:
+        return local("disabled")
+    inputs = cache_inputs(view, note_id, scope_id=scope_id, include_obsidian=include_obsidian)
+    if isinstance(inputs, Err):
+        return local("fallback")
+    stored = cache.get_typed(inputs.value)
+    if isinstance(stored, Err):
+        return local("fallback")
+    if stored.value is None:
+        return local("miss")
+    decoded = decode_protected_stats(stored.value)
+    if isinstance(decoded, Err):
+        return local("fallback")
+    return ok((decoded.value, "hit"))
 
 
 def populate_protected_stats(

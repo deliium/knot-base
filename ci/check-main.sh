@@ -34,8 +34,10 @@ trap cleanup EXIT
 
 scratch=$(mktemp -d "$KB_STATE/run.XXXXXX")
 export_dir="$scratch/src"
+archive="$scratch/source.tar"
 mkdir -p "$export_dir"
-git -C "$KB_CHECKOUT" archive --format=tar "$sha" | tar -x -C "$export_dir"
+git -C "$KB_CHECKOUT" archive --format=tar "$sha" > "$archive"
+tar -x -f "$archive" -C "$export_dir"
 if [ -e "$export_dir/.git" ]; then
   echo "ERROR [CI] exported source contains a .git directory" >&2
   exit 1
@@ -43,7 +45,9 @@ fi
 
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 export KB_SOURCE_SHA="$sha"
-export KB_EVIDENCE_DIR="$KB_STATE"
+export KB_ARCHIVE="$archive"
+export KB_EVIDENCE_DIR="$KB_STATE/evidence"
+mkdir -p "$KB_EVIDENCE_DIR"
 set +e
 unshare --user --map-root-user --net -- bash "$export_dir/ci/check-linux.sh" "$KB_PLATFORM" "$KB_WHEELHOUSE"
 status=$?

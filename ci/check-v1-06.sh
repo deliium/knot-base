@@ -5,8 +5,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-PY="$ROOT/.venv/bin/python"
-KB="$ROOT/.venv/bin/kb"
+PY="${KB_PYTHON:-$ROOT/.venv/bin/python}"
+KB="${KB_BIN:-$ROOT/.venv/bin/kb}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/kb-v1-06.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 

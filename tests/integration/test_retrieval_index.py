@@ -328,3 +328,75 @@ def test_incremental_and_full_rebuild_return_the_same_citations(tmp_path: Path) 
     assert isinstance(rebuilt, Ok), rebuilt
     assert rebuilt.value.rebuilt is True
     assert citations() == before
+
+
+def test_unit_cap_preserves_the_previous_generation(tmp_path: Path, monkeypatch: object) -> None:
+    from knot_base.adapters import retrieval_fts
+
+    view = knowledge_view(VAULT)
+    index = retrieval_index(tmp_path, view)
+    before = index.index_path.read_bytes()
+    monkeypatch.setattr(retrieval_fts, "MAX_INDEX_UNITS", 1)  # type: ignore[attr-defined]
+    built = index.build(
+        revision=view.revision,
+        generation=view.generation,
+        units=view.units,
+        coverage=view.coverage,
+        tags_by_note={meta.note_id: meta.tags for meta in view.notes},
+        rebuild=True,
+    )
+    assert isinstance(built, Err)
+    assert built.error.code == "INVALID_ARGUMENT"
+    assert index.index_path.read_bytes() == before
+    assert index.generation() == Ok(view.generation)
+
+
+def test_unsafe_sidecar_refuses_publication(tmp_path: Path) -> None:
+    view = knowledge_view(VAULT)
+    index = retrieval_index(tmp_path, view)
+    sidecar = index.index_path.with_name(index.index_path.name + "-wal")
+    before = index.index_path.read_bytes()
+    sidecar.symlink_to(index.index_path)
+    built = index.build(
+        revision=view.revision,
+        generation=view.generation,
+        units=view.units,
+        coverage=view.coverage,
+        tags_by_note={meta.note_id: meta.tags for meta in view.notes},
+        rebuild=True,
+    )
+    assert isinstance(built, Err)
+    assert built.error.code in {"RECOVERY_REQUIRED", "UNSAFE_PATH"}
+    assert index.index_path.read_bytes() == before
+    assert sidecar.is_symlink()
+    sidecar.unlink()
+    assert index.generation() == Ok(view.generation)
+
+
+def test_duplicate_uuid_is_refused_before_index_build(tmp_path: Path) -> None:
+    from knot_base.adapters.knowledge_reader import KnowledgeReadSession
+    from knot_base.adapters.markdown_parser import ObsidianMarkdownParser
+    from knot_base.application.knowledge_snapshot import load_knowledge_snapshot
+    from knot_base.domain.vault import InventoryRules
+
+    copied = tmp_path / "vault"
+    shutil.copytree(VAULT, copied)
+    (copied / "Duplicate.md").write_text(
+        "---\nid: 20000000-0000-4000-8000-000000000001\nkb_schema: 2\n"
+        "type: concept\ntitle: Duplicate\n---\n\n# Duplicate\n",
+        encoding="utf-8",
+    )
+    session = KnowledgeReadSession(copied.resolve())
+    opened = session.open()
+    assert isinstance(opened, Ok)
+    try:
+        scanned = session.scan(InventoryRules())
+        assert isinstance(scanned, Ok)
+        snapshot = load_knowledge_snapshot(
+            scanned.value, session, ObsidianMarkdownParser(), session=session, rules=InventoryRules()
+        )
+        assert isinstance(snapshot, Ok)
+        duplicate = [item for item in snapshot.value.diagnostics if item.code == "duplicate_note_id"]
+        assert duplicate and all(item.severity == "blocking" for item in duplicate)
+    finally:
+        session.close()

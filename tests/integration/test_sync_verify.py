@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from unittest import mock
@@ -53,7 +54,7 @@ def _clone(tmp_path: Path) -> Path:
     return clone
 
 
-def invoke(args: list[str], home: Path) -> tuple[int, str, str]:
+def invoke(args: list[str], home: Path, extra_env: dict[str, str] | None = None) -> tuple[int, str, str]:
     stdout = io.StringIO()
     stderr = io.StringIO()
     env = {
@@ -65,6 +66,8 @@ def invoke(args: list[str], home: Path) -> tuple[int, str, str]:
         "LC_ALL": "C.UTF-8",
         "TZ": "UTC",
     }
+    if extra_env:
+        env.update(extra_env)
     with (
         mock.patch.dict(os.environ, env, clear=True),
         contextlib.redirect_stdout(stdout),
@@ -112,3 +115,123 @@ def test_sync_verify_equal_ahead_behind_dirty_without_mutation(tmp_path: Path) -
     code, stdout, _stderr = invoke(["sync", "verify", "--vault", str(clone), "--json"], home)
     assert code == 1
     assert json.loads(stdout)["result"]["relation"] == "behind"
+
+
+def _pair(tmp_path: Path, *, seed_mutator: object | None = None) -> tuple[Path, Path, Path, Path]:
+    seed = tmp_path / "seed"
+    _seed(seed)
+    if seed_mutator is not None:
+        seed_mutator(seed)  # type: ignore[operator]
+        _git(["add", "-A"], seed)
+        _git(["commit", "-qm", "mutate"], seed)
+    bare = tmp_path / "remote.git"
+    _git(["init", "-q", "--bare", str(bare)], tmp_path)
+    _git(["--git-dir", str(bare), "fetch", "--no-tags", str(seed), "refs/heads/main:refs/heads/main"], seed)
+    _git(["remote", "add", "origin", str(bare)], seed)
+    clone = tmp_path / "clone"
+    _git(["clone", "-q", "--no-local", "--branch", "main", str(bare), str(clone)], tmp_path)
+    return seed, bare, clone, tmp_path / "home"
+
+
+def test_sync_verify_reports_divergence_and_refuses_fast_forward(tmp_path: Path) -> None:
+    seed, bare, clone, home = _pair(tmp_path)
+    home.mkdir()
+    (seed / "note.md").write_text("---\nid: 11111111-1111-4111-8111-111111111111\n---\n# Remote\n", encoding="utf-8")
+    _git(["add", "-A"], seed)
+    _git(["commit", "-qm", "remote"], seed)
+    _git(["push", "-q", "origin", "main"], seed)
+
+    (clone / "local.md").write_text("---\nid: 22222222-2222-4222-8222-222222222222\n---\n# Local\n", encoding="utf-8")
+    _git(["add", "-A"], clone)
+    _git(["commit", "-qm", "local"], clone)
+    _git(["fetch", "-q", "origin"], clone)
+
+    code, stdout, _stderr = invoke(["sync", "verify", "--vault", str(clone), "--json"], home)
+    assert code == 1
+    result = json.loads(stdout)["result"]
+    assert result["relation"] == "diverged"
+    assert result["complete"] is True
+
+    merge = subprocess.run(
+        ["git", "merge", "--ff-only", "origin/main"],
+        cwd=clone,
+        capture_output=True,
+        text=True,
+        env={**os.environ, **GIT_ENV},
+    )
+    assert merge.returncode != 0
+    assert (clone / "local.md").exists()
+    assert bare.exists()
+
+
+def test_sync_verify_reports_unknown_without_tracking_ref(tmp_path: Path) -> None:
+    root = tmp_path / "plain"
+    _seed(root)
+    home = tmp_path / "home"
+    home.mkdir()
+    code, stdout, _stderr = invoke(["sync", "verify", "--vault", str(root), "--json"], home)
+    assert code == 1
+    result = json.loads(stdout)["result"]
+    assert result["relation"] == "unknown"
+    assert result["complete"] is False
+
+
+def test_sync_verify_reports_uuid_and_reference_issue_counts(tmp_path: Path) -> None:
+    def mutate(seed: Path) -> None:
+        (seed / "duplicate.md").write_text(
+            "---\nid: 11111111-1111-4111-8111-111111111111\n---\n# Duplicate\n\n[[Missing target]]\n",
+            encoding="utf-8",
+        )
+
+    _seed_value, _bare, clone, home = _pair(tmp_path, seed_mutator=mutate)
+    home.mkdir()
+    code, stdout, _stderr = invoke(["sync", "verify", "--vault", str(clone), "--json"], home)
+    assert code == 1
+    result = json.loads(stdout)["result"]
+    assert result["uuid_issue_count"] is not None and result["uuid_issue_count"] >= 1
+    assert result["reference_issue_count"] is not None and result["reference_issue_count"] >= 1
+
+
+def test_sync_verify_never_invokes_mutating_git_subcommands(tmp_path: Path) -> None:
+    _seed_value, _bare, clone, home = _pair(tmp_path)
+    home.mkdir()
+    real_git = shutil.which("git")
+    assert real_git
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "git.log"
+    shim = bindir / "git"
+    shim.write_text(
+        "#!/bin/sh\n"
+        'printf "%s\\n" "$1" >> "$KB_GIT_LOG"\n'
+        'case "$1" in\n'
+        "  add|commit|push|pull|merge|rebase|reset|checkout|branch|worktree|switch|fetch|gc) exit 97 ;;\n"
+        "esac\n"
+        f'exec "{real_git}" "$@"\n',
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+    code, stdout, stderr = invoke(
+        ["sync", "verify", "--vault", str(clone), "--json"],
+        home,
+        extra_env={"PATH": f"{bindir}:{os.environ.get('PATH', '')}", "KB_GIT_LOG": str(log)},
+    )
+    assert code == 0, (stdout, stderr)
+    invoked = log.read_text(encoding="utf-8").splitlines()
+    assert invoked
+    forbidden = {
+        "add",
+        "commit",
+        "push",
+        "pull",
+        "merge",
+        "rebase",
+        "reset",
+        "checkout",
+        "branch",
+        "worktree",
+        "switch",
+        "fetch",
+        "gc",
+    }
+    assert not forbidden & set(invoked)

@@ -579,6 +579,16 @@ def _print_version() -> int:
     return 0
 
 
+_DOCTOR_NEXT_ACTION = {
+    "INDEX_MISSING": "run `kb index build --vault <path>`",
+    "INDEX_STALE": "run `kb index refresh --vault <path>`",
+    "RECOVERY_REQUIRED": "inspect pending recovery with `kb recover --transaction <id> --status`",
+    "BUSY": "retry after the current index operation completes",
+    "UNAVAILABLE": "install a Python build with SQLite FTS5 or use a qualified interpreter",
+    "UNSAFE_PATH": "move the vault or XDG directories out of overlapping/symlinked roots",
+}
+
+
 def _doctor_payload(report: DoctorReport, correlation_id: str) -> dict[str, object]:
     error: dict[str, object] | None
     if isinstance(report.outcome, Ok):
@@ -592,7 +602,15 @@ def _doctor_payload(report: DoctorReport, correlation_id: str) -> dict[str, obje
     return {
         "schema_version": 1,
         "ok": report.ok,
-        "checks": [{"id": check.id, "status": check.status, "code": check.code} for check in report.checks],
+        "checks": [
+            {
+                "id": check.id,
+                "status": check.status,
+                "code": check.code,
+                "next_action": _DOCTOR_NEXT_ACTION.get(check.code or ""),
+            }
+            for check in report.checks
+        ],
         "error": error,
     }
 
@@ -1754,8 +1772,60 @@ def _citation_payload(view: RetrievalSnapshot, citation: object) -> dict[str, ob
     }
 
 
+def _source_block_coverage(
+    root: Path,
+    paths: object,
+    settings: object,
+    view: RetrievalSnapshot,
+    note_ids: Sequence[object],
+) -> list[dict[str, object]]:
+    from knot_base.adapters.portable_cache import GitCheckoutCacheStore
+    from knot_base.application.cache_workflow import read_protected_stats
+    from knot_base.domain.identity import NoteId
+    from knot_base.runtime.paths import XdgPaths
+    from knot_base.runtime.settings import Settings
+
+    if not isinstance(paths, XdgPaths) or not isinstance(settings, Settings):
+        return []
+    cache = None
+    scope_id = settings.cache_scope_id
+    if settings.cache_checkout is not None and scope_id is not None:
+        store = GitCheckoutCacheStore(settings.cache_checkout, root, paths)
+        if isinstance(store.validate(), Ok):
+            cache = store
+    ordered: list[NoteId] = []
+    for value in note_ids:
+        if isinstance(value, NoteId) and value not in ordered:
+            ordered.append(value)
+    rows: list[dict[str, object]] = []
+    for note_id in ordered[:20]:
+        outcome = read_protected_stats(
+            cache,
+            view,
+            note_id,
+            scope_id=scope_id or "",
+            include_obsidian=bool(settings.include_obsidian),
+        )
+        if isinstance(outcome, Err):
+            rows.append({"note_id": note_id.value, "error": outcome.error.code})
+            continue
+        stats, source = outcome.value
+        rows.append(
+            {
+                "note_id": note_id.value,
+                "counts": dict(stats.counts),
+                "bytes": dict(stats.bytes_by_kind),
+                "complete": stats.complete,
+                "source": source,
+            }
+        )
+    return rows
+
+
 def _search_payload(view: RetrievalSnapshot, response: object) -> dict[str, object]:
-    from knot_base.domain.retrieval_index import SearchResponse
+    from knot_base.domain.knowledge_codec import KNOWLEDGE_SCHEMA_VERSION
+    from knot_base.domain.retrieval_index import RETRIEVAL_INDEX_SCHEMA_VERSION, SearchResponse
+    from knot_base.domain.structure import DOCUMENT_SCHEMA_VERSION
 
     assert isinstance(response, SearchResponse)
     payload: dict[str, object] = {
@@ -1802,6 +1872,12 @@ def _search_payload(view: RetrievalSnapshot, response: object) -> dict[str, obje
         ],
         "coverage": {
             "notes": len(view.notes),
+            "documents": len(view.knowledge.notes),
+            "trees": len(view.trees),
+            "tree_schema_version": DOCUMENT_SCHEMA_VERSION,
+            "graph_relations": len(view.knowledge.confirmed_relations()),
+            "graph_schema_version": KNOWLEDGE_SCHEMA_VERSION,
+            "index_schema_version": RETRIEVAL_INDEX_SCHEMA_VERSION,
             "units": len(view.units),
             "complete": view.coverage.complete,
             "reasons": list(view.coverage.reasons),
@@ -2106,6 +2182,10 @@ def _run_search(args: argparse.Namespace) -> int:
                 "dense": "OFF" if args.dense == "off" else "UNAVAILABLE",
                 "generative": "DISABLED",
             }
+            cited = [hit.citation.note_id for hit in state.hits]
+            if state.context is not None:
+                cited.extend(record.citation.note_id for record in state.context.records)
+            result["source_block_coverage"] = _source_block_coverage(root, paths, settings, view, cited)
             _print_json(
                 {
                     "schema_version": 1,
@@ -3954,6 +4034,51 @@ def _run_proposals(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
     parser.error("unknown proposals subcommand")
 
 
+_UUID_DIAGNOSTICS = frozenset({"duplicate_note_id", "missing_note_id", "non_uuid_note_id", "malformed_note_id"})
+_REFERENCE_DIAGNOSTICS = frozenset(
+    {
+        "unresolved_heading_anchor",
+        "unresolved_block_anchor",
+        "ambiguous_link",
+        "missing_link_target",
+        "case_mismatch_link",
+        "unsafe_link_target",
+        "missing_attachment",
+        "duplicate_basename",
+        "unclosed_wikilink",
+        "empty_link_target",
+        "malformed_embed",
+        "case_collision",
+        "duplicate_path",
+    }
+)
+
+
+def _sync_issue_counts(root: Path, settings: object) -> tuple[int | None, int | None, bool]:
+    from knot_base.runtime.settings import Settings
+
+    if not isinstance(settings, Settings):
+        return None, None, False
+    session = compose_knowledge_reader(root)
+    opened = session.open()
+    if isinstance(opened, Err):
+        return None, None, False
+    try:
+        rules = _knowledge_rules(settings)
+        scanned = session.scan(rules)
+        if isinstance(scanned, Err):
+            return None, None, False
+        snapshot = load_knowledge_snapshot(scanned.value, session, compose_parser(), session=session, rules=rules)
+        if isinstance(snapshot, Err):
+            return None, None, False
+        diagnostics = snapshot.value.diagnostics
+        uuid_issues = sum(1 for item in diagnostics if item.code in _UUID_DIAGNOSTICS)
+        reference_issues = sum(1 for item in diagnostics if item.code in _REFERENCE_DIAGNOSTICS)
+        return uuid_issues, reference_issues, snapshot.value.complete
+    finally:
+        session.close()
+
+
 def _run_sync(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.sync_command is None:
         parser.error("sync requires a subcommand")
@@ -3988,11 +4113,15 @@ def _run_sync(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         if isinstance(heads, Ok):
             pending = sum(1 for item in heads.value if str(item.get("state")) not in {"APPLIED", "REJECTED"})
     recovery = (root / ".kb-txn").exists()
+    uuid_issues, reference_issues, issues_complete = _sync_issue_counts(root, settings)
     verification = build_verification(
         observed.value,
         index_state=index_state,
         pending_proposals=pending,
         recovery_required=recovery,
+        uuid_issue_count=uuid_issues,
+        reference_issue_count=reference_issues,
+        issues_complete=issues_complete,
     )
     payload = {
         "schema_version": 1,
@@ -4011,6 +4140,8 @@ def _run_sync(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         print(f"index: {verification.index_state}")
         print(f"pending_proposals: {verification.pending_proposals}")
         print(f"recovery_required: {verification.recovery_required}")
+        print(f"uuid_issues: {verification.uuid_issue_count}")
+        print(f"reference_issues: {verification.reference_issue_count}")
         print("OK" if verification.ok else "NOT ALIGNED")
     return 0 if verification.ok else 1
 

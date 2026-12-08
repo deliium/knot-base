@@ -135,8 +135,13 @@ rename. `runtime/git_state.py:observe_sync` is read-only and `application/sync_v
 projects local convergence. `domain/portable_cache.py` and
 `adapters/portable_cache.py` implement the optional immutable object cache; publication
 is a no-replace staged directory under an explicitly configured private Git checkout.
-The cache receives no writer, approval or permit capability. See
-`docs/cli-and-sync.md` and `docs/release-readiness.md`.
+Typed reads validate the full input manifest before returning a payload; search may use a
+valid hit only for advisory source-block coverage and falls back to local computation on
+misses or corruption. The cache receives no writer, approval or permit capability. Release
+qualification is bound by `tools/release_evidence.py`, which checks source-archive, wheel,
+installed-package, SPDX, corpus, evaluation-receipt and per-host evidence before readiness
+is true. See `docs/cli-and-sync.md`, `docs/obsidian-integration.md` and
+`docs/release-readiness.md`.
 
 ## v1-07 evaluation harness
 

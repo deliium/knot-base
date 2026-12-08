@@ -81,13 +81,36 @@ except Exception:
 PY
 fi
 
-"$venv/bin/python" -m build --no-isolation --outdir "$dist" "$root"
-wheel=$(find "$dist" -maxdepth 1 -name 'knot_base-*.whl' -print -quit)
-if [ -z "$wheel" ]; then
+"$venv/bin/python" -m build --sdist --no-isolation --outdir "$dist" "$root"
+sdist=$(find "$dist" -maxdepth 1 -name 'knot_base-*.tar.gz' -print -quit)
+if [ -z "$sdist" ]; then
+  echo "ERROR [CI] sdist was not produced" >&2
+  exit 1
+fi
+
+mkdir -p "$dist/wheel-a" "$dist/wheel-b" "$dist/sdist-src"
+"$venv/bin/python" -m build --wheel --no-isolation --outdir "$dist/wheel-a" "$root"
+tar -xzf "$sdist" -C "$dist/sdist-src"
+sdist_root=$(find "$dist/sdist-src" -maxdepth 1 -mindepth 1 -type d -print -quit)
+if [ -z "$sdist_root" ]; then
+  echo "ERROR [CI] sdist did not contain a project root" >&2
+  exit 1
+fi
+"$venv/bin/python" -m build --wheel --no-isolation --outdir "$dist/wheel-b" "$sdist_root"
+
+wheel_a=$(find "$dist/wheel-a" -maxdepth 1 -name 'knot_base-*.whl' -print -quit)
+wheel_b=$(find "$dist/wheel-b" -maxdepth 1 -name 'knot_base-*.whl' -print -quit)
+if [ -z "$wheel_a" ] || [ -z "$wheel_b" ]; then
   echo "ERROR [CI] wheel was not produced" >&2
   exit 1
 fi
+if [ "$(sha256sum "$wheel_a" | cut -d' ' -f1)" != "$(sha256sum "$wheel_b" | cut -d' ' -f1)" ]; then
+  echo "ERROR [CI] direct and sdist-derived wheels are not byte-identical" >&2
+  exit 1
+fi
+wheel="$wheel_a"
 sha256sum "$wheel" > "$dist/wheel.sha256"
+sha256sum "$sdist" > "$dist/sdist.sha256"
 
 "$venv/bin/python" -m pip install --no-index --no-deps "$wheel"
 
@@ -140,6 +163,10 @@ PY
 KB_WHEEL="$wheel" KB_PLATFORM="$platform" KB_WHEELHOUSE="$wheelhouse" KB_EXPECT_NETNS=1 \
   "$venv/bin/python" -m pytest -q "$root/tests/integration/test_installed_cli.py"
 
+for demo in 02 03 04 05 06 07 08; do
+  KB_BIN="$venv/bin/kb" KB_PYTHON="$venv/bin/python" bash "$root/ci/check-v1-$demo.sh"
+done
+
 eval_json=$("$venv/bin/kb" eval run --bundle "$root/tests/fixtures/evaluation/v1" \
   --subset smoke --suite baseline --json)
 eval_id=$("$venv/bin/python" -c 'import json,sys; print(json.load(sys.stdin)["result"]["run_id"])' <<<"$eval_json")
@@ -189,6 +216,45 @@ if not evidence["source_sha"]:
 PY
 
 if [ -n "${KB_EVIDENCE_DIR:-}" ]; then
+  : "${KB_SOURCE_SHA:?KB_SOURCE_SHA is required for qualified release evidence}"
+  : "${KB_ARCHIVE:?KB_ARCHIVE is required for qualified release evidence}"
+  : "${KB_HOST_FAMILY:?KB_HOST_FAMILY is required for qualified release evidence}"
+  gate_args=(
+    --gate source-revision=PASS
+    --gate artifact-closure=PASS
+    --gate wheel-identity=PASS
+    --gate installed-package=PASS
+    --gate tests=PASS
+    --gate lint=PASS
+    --gate type=PASS
+    --gate coverage=PASS
+    --gate installed-cli=PASS
+    --gate eval=PASS
+    --gate spdx=PASS
+  )
+  for demo in 02 03 04 05 06 07 08; do
+    gate_args+=(--gate "demo-v1-$demo=PASS")
+  done
+  "$venv/bin/python" "$root/tools/release_evidence.py" create \
+    --source-sha "$KB_SOURCE_SHA" \
+    --source-archive "$KB_ARCHIVE" \
+    --wheel "$wheel" \
+    --sdist "$sdist" \
+    --installed-package-root "$pkgdir" \
+    --dependency-spdx "$dist/dependencies.spdx.json" \
+    --corpus-manifest "$root/tests/fixtures/evaluation/v1/manifest.json" \
+    --eval-evidence "$dist/eval-evidence.json" \
+    --eval-report "$dist/eval-report.json" \
+    --host-profile "$platform" \
+    --host-family "$KB_HOST_FAMILY" \
+    --isolation user --isolation net --isolation mount \
+    "${gate_args[@]}" \
+    --output-root "$KB_EVIDENCE_DIR" \
+    --forbid "$root" \
+    --forbid "$XDG_CONFIG_HOME" \
+    --forbid "$XDG_CACHE_HOME" \
+    --forbid "$XDG_DATA_HOME" \
+    --forbid "$XDG_STATE_HOME"
   cp "$dist/eval-evidence.json" "$KB_EVIDENCE_DIR/eval-evidence.json"
 fi
 

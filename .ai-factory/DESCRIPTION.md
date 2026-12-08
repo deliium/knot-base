@@ -42,7 +42,8 @@ over the same application services. There is no separate visual editor or web ap
 - **v1-08:** existing-vault `kb init`, stable CLI aliases, origin-aware approval
   bindings, content-addressed compiler materialization lineage and fresh-XDG repeat,
   atomic incremental index refresh, read-only `kb sync verify`, optional immutable
-  private Git cache with dry-run GC, and installed Linux qualification.
+  private Git cache with typed hit/fallback diagnostics and dry-run GC, and installed
+  Linux qualification bound by `tools/release_evidence.py`.
 
 ## Repository structure
 
@@ -67,12 +68,13 @@ ci/                 offline Linux runner and systemd templates
 
 ## Commands
 
-Current: `kb --help`, `kb version`, `kb doctor [--vault ABSOLUTE_PATH] [--json]
-[--verbose]`, `kb vault inspect|parse|structure|ids`, `kb source import`,
+Current: `kb --help`, `kb version`, `kb init`, `kb doctor [--vault ABSOLUTE_PATH] [--json]
+[--verbose]`, `kb vault inspect|scan|parse|structure|ids|migrate-ids`, `kb source import|ingest`,
 `kb knowledge lint|resolve|path|neighbors|candidates|provenance|export|check-import`,
-`kb index build`, `kb search`, `kb graph path`, draft-only
-`kb compile preview|stage|show`, reviewed `kb proposals`/`kb apply`/`kb recover`, and
-offline `kb eval run|report|compare`.
+`kb lint`, `kb index build|refresh`, `kb search`, `kb graph path`, draft-only
+`kb compile preview|stage|show`, reviewed `kb proposals`/`kb review`/`kb apply`/`kb recover`,
+read-only `kb sync verify`, optional `kb cache status|populate|gc`, and offline
+`kb eval run|report|compare`.
 
 The foundation also ships HHKR contracts (canonical note versus derived structural
 node, `DocumentTree`, derived index fingerprints, grounded retrieval results, context

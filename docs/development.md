@@ -110,9 +110,44 @@ Runner environment variables:
   `_sqlite3` disabled for the qualified runner.
 - `KB_CHECKOUT`, `KB_STATE` — checkout and operator state directory for
   `ci/check-main.sh`; state is never committed.
+- `KB_ARCHIVE` — source tarball actually extracted by `ci/check-main.sh`; the release
+  evidence tool hashes these exact bytes.
+- `KB_HOST_FAMILY` — required for qualified evidence (`arch` or `debian`); one envelope
+  per host family is required before readiness is true.
+- `KB_EVIDENCE_DIR` — private operator output root for immutable release envelopes.
+
+## Release evidence and readiness
+
+A single qualification envelope is diagnostic. Release readiness is true only when every
+required gate is `PASS` for one `arch` host and one `debian` host, all bound to the same
+source revision. `ci/check-linux.sh` publishes the envelope automatically when
+`KB_EVIDENCE_DIR`, `KB_SOURCE_SHA`, `KB_ARCHIVE` and `KB_HOST_FAMILY` are set.
+
+The same checks can be run explicitly on retained artifacts:
+
+```bash
+python tools/release_evidence.py create \
+  --source-sha "$KB_SOURCE_SHA" \
+  --source-archive "$KB_ARCHIVE" \
+  --wheel "$WHEEL" --sdist "$SDIST" \
+  --installed-package-root "$PACKAGE_ROOT" \
+  --dependency-spdx "$SPDX" \
+  --corpus-manifest tests/fixtures/evaluation/v1/manifest.json \
+  --eval-evidence "$EVIDENCE" --eval-report "$REPORT" \
+  --host-profile linux-x86_64-cpython312 --host-family arch \
+  --isolation user --isolation net --isolation mount \
+  --gate tests=PASS --gate lint=PASS --gate type=PASS \
+  --output-root "$KB_EVIDENCE_DIR" \
+  --forbid "$PWD"
+python tools/release_evidence.py check --root "$KB_EVIDENCE_DIR" --json
+```
+
+`check` exits `0` only when the required gates and both host families are complete.
+Missing, unrun or mismatched evidence stays `UNKNOWN`/`FAIL` and blocks readiness.
 
 `ci/check-main.sh` is a template for a local systemd timer. Install a reviewed copy
-outside the checkout, set `KB_CHECKOUT`, `KB_PLATFORM`, `KB_WHEELHOUSE` and `KB_STATE`,
+outside the checkout, set `KB_CHECKOUT`, `KB_PLATFORM`, `KB_WHEELHOUSE`, `KB_HOST_FAMILY`
+and `KB_STATE`,
 and point `ExecStart` at the copy. It validates `main`, exports the exact commit with
 `git archive`, runs the check in a namespace, records only the tested SHA/outcome under
 operator state, and never pushes or creates branches. The optional timer runs every five

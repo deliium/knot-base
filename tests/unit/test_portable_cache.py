@@ -135,3 +135,18 @@ def test_cache_rejects_overlap_and_missing_git(tmp_path: Path) -> None:
     refused = not_git.validate()
     assert isinstance(refused, Err)
     assert refused.error.code in {"UNAVAILABLE", "UNSAFE_PATH"}
+
+
+def test_untyped_put_is_refused_and_typed_hit_is_readable(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    cache_root = _repo(tmp_path / "cache")
+    paths = _paths(tmp_path)
+    store = GitCheckoutCacheStore(cache_root, vault, paths)
+    inputs = _inputs()
+    payload = b'{"artifact":"protected-block-stats-v1"}'
+    assert isinstance(store.put(inputs.key(), payload), Err)
+    assert isinstance(store.get_typed(inputs), Ok)
+    assert store.get_typed(inputs) == Ok(None)
+    assert isinstance(store.put_typed(inputs, payload), Ok)
+    assert store.get_typed(inputs) == Ok(payload)

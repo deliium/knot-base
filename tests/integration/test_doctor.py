@@ -212,12 +212,14 @@ def test_doctor_reports_current_and_stale_index_without_writes(tmp_path: Path) -
     before = snapshot(tmp_path)
     code, stdout, _stderr = invoke(["doctor", "--json"], tmp_path)
     assert code == 0
-    statuses = {check["id"]: (check["status"], check["code"]) for check in json.loads(stdout)["checks"]}
-    assert statuses["index"] == ("ok", None)
+    checks = {check["id"]: check for check in json.loads(stdout)["checks"]}
+    assert (checks["index"]["status"], checks["index"]["code"]) == ("ok", None)
+    assert checks["index"]["next_action"] is None
     assert snapshot(tmp_path) == before
 
     note.write_text("# Note\n\nChanged evidence.\n", encoding="utf-8")
     code, stdout, _stderr = invoke(["doctor", "--json"], tmp_path)
     assert code == 0
-    statuses = {check["id"]: (check["status"], check["code"]) for check in json.loads(stdout)["checks"]}
-    assert statuses["index"] == ("skipped", "INDEX_STALE")
+    checks = {check["id"]: check for check in json.loads(stdout)["checks"]}
+    assert (checks["index"]["status"], checks["index"]["code"]) == ("skipped", "INDEX_STALE")
+    assert "index refresh" in checks["index"]["next_action"]

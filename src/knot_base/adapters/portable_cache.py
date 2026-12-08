@@ -79,7 +79,38 @@ class GitCheckoutCacheStore:
             return err("UNAVAILABLE")
         return ok(None)
 
+    def _parents_exist(self, path: VaultRelativePath) -> Result[bool]:
+        """Distinguish an absent object from an unsafe intermediate path."""
+
+        try:
+            with open_root(self._root) as root_fd:
+                descriptor = os.dup(root_fd)
+                try:
+                    for part in path.parts[:-1]:
+                        try:
+                            following = os.open(
+                                part,
+                                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                dir_fd=descriptor,
+                            )
+                        except FileNotFoundError:
+                            return ok(False)
+                        except OSError:
+                            return err("UNSAFE_PATH")
+                        os.close(descriptor)
+                        descriptor = following
+                finally:
+                    os.close(descriptor)
+        except OSError:
+            return err("IO_FAILURE")
+        return ok(True)
+
     def _read(self, path: VaultRelativePath, limit: int) -> Result[bytes | None]:
+        present = self._parents_exist(path)
+        if isinstance(present, Err):
+            return present
+        if not present.value:
+            return ok(None)
         try:
             with open_root(self._root) as root_fd:
                 result = read_regular(root_fd, path, limit=limit)
@@ -127,7 +158,28 @@ class GitCheckoutCacheStore:
             )
         )
 
+    def get_typed(self, inputs: PortableCacheInputsV1) -> Result[bytes | None]:
+        """Return the validated payload only when the full inputs match exactly."""
+
+        key = inputs.key()
+        manifest = self.read_manifest(key)
+        if isinstance(manifest, Err):
+            return manifest
+        if manifest.value is None:
+            return ok(None)
+        if manifest.value.inputs != inputs:
+            return err("CACHE_MISMATCH")
+        _manifest_path, payload_path = _object_parts(str(key))
+        raw = self._read(payload_path, _MAX_PAYLOAD_BYTES)
+        if isinstance(raw, Err):
+            return raw
+        if raw.value is None:
+            return err("IO_FAILURE")
+        return ok(raw.value)
+
     def put(self, key: CacheKey, content: bytes) -> Result[BlobRef]:
+        """Untyped publication is refused: a manifest must bind full provenance."""
+
         del key, content
         return err("UNAVAILABLE")
 
