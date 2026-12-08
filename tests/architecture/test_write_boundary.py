@@ -26,6 +26,7 @@ ALLOWED_WRITER_HOLDERS = {
 }
 ALLOWED_DERIVED_WRITERS = {
     "knot_base.adapters.derived_store",
+    "knot_base.adapters.eval_store",
     "knot_base.adapters.retrieval_fts",
     "knot_base.adapters.vector_store",
     "knot_base.adapters.apply_journal",

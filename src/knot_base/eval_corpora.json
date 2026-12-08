@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "corpora": {
+    "kb-eval-v1": {
+      "manifest_sha256": "3a553a3fdbfe743e93407f77aab4556d50e0a4214d102d92ddfbe8aa9de49d0d",
+      "subsets": ["smoke", "medium"]
+    }
+  }
+}

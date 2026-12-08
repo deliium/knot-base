@@ -192,7 +192,7 @@ Authority: Original Request and project rules for v1-07 policy, current roadmap 
 - [x] Task 6: Exercise review gates on disposable copies ([details](phase-03-compiler-and-safety.md#task-6-exercise-review-gates-on-disposable-copies)) (depends on 2, 5)
 
 ### Phase 4: CLI, evidence reports and candidate admission
-- [ ] Task 7: Publish reproducible evaluation receipts ([details](phase-04-cli-and-admission.md#task-7-publish-reproducible-evaluation-receipts)) (depends on 3, 4, 5, 6)
+- [x] Task 7: Publish reproducible evaluation receipts ([details](phase-04-cli-and-admission.md#task-7-publish-reproducible-evaluation-receipts)) (depends on 3, 4, 5, 6)
 - [ ] Task 8: Gate candidate experiments and adoption ([details](phase-04-cli-and-admission.md#task-8-gate-candidate-experiments-and-adoption)) (depends on 7)
 
 ## Commit Plan

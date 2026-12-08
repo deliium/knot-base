@@ -6,11 +6,15 @@ review and apply capabilities from bleeding into each other.
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from knot_base.adapters.derived_store import DerivedStore, DerivedStoreReader
+from knot_base.adapters.eval_compiler import load_compiler_judgments
+from knot_base.adapters.eval_corpus import check_bundle_isolation, load_corpus, load_judgments, load_queries
+from knot_base.adapters.eval_store import StoredRun, new_run_id, publish_run, read_run
 from knot_base.adapters.git_probe import RuntimeGitProbe
 from knot_base.adapters.importers import ImporterRegistry, default_registry
 from knot_base.adapters.knowledge_graph import InMemoryKnowledgeGraph
@@ -23,11 +27,13 @@ from knot_base.adapters.source_store import LocalSourceReader, LocalSourceStore
 from knot_base.adapters.vault_scan import FileSystemVaultInventoryProvider
 from knot_base.adapters.vector_store import FileVectorStore
 from knot_base.application.context_builder import BudgetedContextBuilder
-from knot_base.application.eval_retrieval import NativePair, NativeStudy, validate_native_pair
+from knot_base.application.eval_retrieval import NativePair, NativeStudy, available_arms, validate_native_pair
+from knot_base.application.evaluation import arm_result, assemble_receipt
 from knot_base.application.knowledge_snapshot import load_knowledge_snapshot
 from knot_base.application.retrieval_queries import RetrievalQueries
 from knot_base.application.retrieval_snapshot import build_retrieval_snapshot
 from knot_base.domain.compilation import InferenceProfile
+from knot_base.domain.eval_receipt import ArmResultV1, compare_receipts
 from knot_base.domain.evaluation import NATIVE_ARM_IDS, ArmSpec, QueryV1, RetrievalTraceV1, SpanLocator
 from knot_base.domain.identity import Revision
 from knot_base.domain.records import EmbeddingModelInfo, EmbeddingRequest, LLMReply, LLMRequest, Vector
@@ -488,3 +494,117 @@ def compose_eval_native_pair(
     if isinstance(checked, Err):
         return checked
     return ok(NativePair(lexical=lexical.value, lexical_graph=graph.value))
+
+
+def _eval_registry_digest() -> Result[str]:
+    registry = Path(__file__).resolve().parent / "eval_corpora.json"
+    try:
+        payload = json.loads(registry.read_text(encoding="utf-8"))
+        return ok(str(payload["corpora"]["kb-eval-v1"]["manifest_sha256"]))
+    except (OSError, KeyError, TypeError, json.JSONDecodeError):
+        return err("UNAVAILABLE")
+
+
+def _eval_arm_paths(paths: XdgPaths, run_id: str, name: str) -> XdgPaths:
+    root = paths.cache / "eval-arms" / run_id / name
+    return XdgPaths(config=paths.config, cache=paths.cache, data=root, state=paths.state, runtime=None)
+
+
+def run_evaluation(
+    paths: XdgPaths,
+    bundle_root: Path,
+    *,
+    corpus_id: str,
+    subset: str = "smoke",
+    suite: str = "baseline",
+    run_id: str | None = None,
+) -> Result[StoredRun]:
+    validated = validate_app_dirs(paths)
+    if isinstance(validated, Err):
+        return validated
+    isolated = check_bundle_isolation(paths, bundle_root)
+    if isinstance(isolated, Err):
+        return isolated
+    expected = _eval_registry_digest()
+    if isinstance(expected, Err):
+        return expected
+    verified = load_corpus(corpus_id, bundle_root, subset, expected_manifest_sha256=expected.value)
+    if isinstance(verified, Err):
+        return verified
+    queries = load_queries(verified.value)
+    if isinstance(queries, Err):
+        return queries
+    judgments = load_judgments(verified.value)
+    if isinstance(judgments, Err):
+        return judgments
+    compiler = load_compiler_judgments(verified.value)
+    if isinstance(compiler, Err):
+        return compiler
+    resolved_run_id = run_id or new_run_id()
+    vault_root = bundle_root / "vault" / subset
+    pair = compose_eval_native_pair(
+        vault_root,
+        _eval_arm_paths(paths, resolved_run_id, "lexical"),
+        _eval_arm_paths(paths, resolved_run_id, "graph"),
+        queries.value,
+    )
+    if isinstance(pair, Err):
+        return pair
+    arms = [
+        arm_result(pair.value.lexical, judgments.value),
+        arm_result(pair.value.lexical_graph, judgments.value),
+    ]
+    for arm_id in ("native-l0", "native-l1"):
+        study = compose_eval_native_study(
+            vault_root,
+            _eval_arm_paths(paths, resolved_run_id, arm_id),
+            queries.value,
+            arm_id,
+        )
+        if isinstance(study, Err):
+            return study
+        arms.append(arm_result(study.value, judgments.value))
+    for arm in available_arms():
+        if arm.arm_id in {"A", "B", "C", "D", "E", "F"}:
+            arms.append(ArmResultV1(arm.arm_id, arm.status, arm.reason))
+    arms.append(
+        ArmResultV1(
+            "compiler-fidelity",
+            "NOT TESTED",
+            f"{len(compiler.value)} independent case labels loaded; the real staged observation is qualified in tests.",
+        )
+    )
+    arms.append(
+        ArmResultV1(
+            "review-safety",
+            "NOT TESTED",
+            "Disposable review/apply gates are qualified by tests/integration/test_eval_safety.py.",
+        )
+    )
+    receipt, receipt_bytes, report = assemble_receipt(
+        run_id=resolved_run_id,
+        corpus_id=verified.value.corpus_id,
+        revision=verified.value.revision,
+        subset=subset,
+        suite=suite,
+        manifest_sha256=verified.value.manifest_sha256,
+        public_sha256=verified.value.public_sha256,
+        judgment_sha256=verified.value.judgment_sha256,
+        arms=tuple(arms),
+    )
+    del receipt
+    return publish_run(paths.data, resolved_run_id, receipt=receipt_bytes, report=report)
+
+
+def report_evaluation(paths: XdgPaths, run_id: str) -> Result[StoredRun]:
+    return read_run(paths.data, run_id)
+
+
+def compare_evaluations(paths: XdgPaths, base_id: str, candidate_id: str) -> Result[dict[str, object]]:
+    base = read_run(paths.data, base_id)
+    if isinstance(base, Err):
+        return base
+    candidate = read_run(paths.data, candidate_id)
+    if isinstance(candidate, Err):
+        return candidate
+    return ok(compare_receipts(base.value.receipt, candidate.value.receipt))

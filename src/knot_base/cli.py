@@ -62,6 +62,7 @@ from knot_base.application.source_import import import_source as run_import
 from knot_base.application.source_import import stage_source
 from knot_base.application.structure import StructureScanRequest, scan_structure
 from knot_base.bootstrap import (
+    compare_evaluations,
     compose_compiler_cache,
     compose_compiler_reader,
     compose_data_store,
@@ -77,6 +78,8 @@ from knot_base.bootstrap import (
     compose_source_reader,
     compose_source_store,
     compose_state_store,
+    report_evaluation,
+    run_evaluation,
 )
 from knot_base.diagnostics import (
     DiagnosticSink,
@@ -94,6 +97,7 @@ from knot_base.domain.compilation import (
 )
 from knot_base.domain.compilation_codec import report_to_payload
 from knot_base.domain.diagnostics import Diagnostic
+from knot_base.domain.evaluation import sha256_hex
 from knot_base.domain.frontmatter import parse_frontmatter
 from knot_base.domain.identity import (
     CacheKey,
@@ -439,6 +443,24 @@ def build_parser() -> argparse.ArgumentParser:
     recover_parser.add_argument("--json", action="store_true")
     recover_parser.add_argument("--verbose", action="store_true")
     recover_parser.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+    eval_parser = subparsers.add_parser("eval", help="run, report or compare offline evaluations")
+    eval_sub = eval_parser.add_subparsers(dest="eval_command")
+    eval_run = eval_sub.add_parser("run", help="run an admitted offline evaluation suite")
+    eval_run.add_argument("--corpus", default="kb-eval-v1", metavar="CORPUS_ID")
+    eval_run.add_argument("--bundle", type=Path, required=True, metavar="ABSOLUTE_PATH")
+    eval_run.add_argument("--subset", choices=["smoke", "medium"], default="smoke")
+    eval_run.add_argument("--suite", choices=["baseline", "hhkr", "compiler"], default="baseline")
+    eval_run.add_argument("--json", action="store_true")
+    eval_run.add_argument("--verbose", action="store_true")
+    eval_report = eval_sub.add_parser("report", help="render one complete evaluation run")
+    eval_report.add_argument("run_id")
+    eval_report.add_argument("--format", choices=["json", "markdown"], default="markdown")
+    eval_report.add_argument("--verbose", action="store_true")
+    eval_compare = eval_sub.add_parser("compare", help="compare two compatible runs")
+    eval_compare.add_argument("base_run_id")
+    eval_compare.add_argument("candidate_run_id")
+    eval_compare.add_argument("--format", choices=["json", "markdown"], default="markdown")
+    eval_compare.add_argument("--verbose", action="store_true")
     return parser
 
 
@@ -3444,6 +3466,111 @@ def _run_proposals(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
     parser.error("unknown proposals subcommand")
 
 
+def _eval_error(code: str) -> int:
+    print(f"ERROR [{code}] evaluation request failed", file=sys.stderr)
+    return 1
+
+
+def _comparison_markdown(payload: dict[str, object]) -> str:
+    lines = [
+        "# Knot Base evaluation comparison",
+        "",
+        f"- Base: `{payload.get('base_run')}`",
+        f"- Candidate: `{payload.get('candidate_run')}`",
+        f"- Comparable: {payload.get('comparable')}",
+    ]
+    mismatches = payload.get("mismatches")
+    if isinstance(mismatches, list) and mismatches:
+        lines.append(f"- Mismatches: {', '.join(str(item) for item in mismatches)}")
+    lines.extend(["", "| Arm | Metric | Delta |", "|---|---|---|"])
+    deltas = payload.get("deltas")
+    if isinstance(deltas, dict):
+        for arm_id, values in sorted(deltas.items()):
+            if not isinstance(values, dict):
+                continue
+            for metric, delta in sorted(values.items()):
+                lines.append(f"| {arm_id} | {metric} | {'null' if delta is None else f'{delta:.6f}'} |")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _run_eval(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    if args.eval_command is None:
+        parser.error("eval requires a subcommand")
+    discovered = discover(os.environ, Path.home())
+    if isinstance(discovered, Err):
+        return _eval_error(discovered.error.code)
+    paths = discovered.value
+    if args.eval_command == "run":
+        if not args.bundle.is_absolute():
+            return _eval_error("INVALID_ARGUMENT")
+        run_result = run_evaluation(
+            paths,
+            args.bundle,
+            corpus_id=args.corpus,
+            subset=args.subset,
+            suite=args.suite,
+        )
+        if isinstance(run_result, Err):
+            return _eval_error(run_result.error.code)
+        stored = run_result.value
+        if args.json:
+            _print_json(
+                {
+                    "schema_version": 1,
+                    "ok": True,
+                    "command": "eval_run",
+                    "result": {
+                        "run_id": stored.run_id,
+                        "receipt_digest": sha256_hex(stored.receipt_bytes),
+                        "outcome": stored.receipt.outcome,
+                    },
+                    "error": None,
+                }
+            )
+        else:
+            print(f"run_id: {stored.run_id}")
+            print(f"outcome: {stored.receipt.outcome}")
+        return 0
+    if args.eval_command == "report":
+        report_result = report_evaluation(paths, args.run_id)
+        if isinstance(report_result, Err):
+            return _eval_error(report_result.error.code)
+        stored = report_result.value
+        if args.format == "json":
+            _print_json(
+                {
+                    "schema_version": 1,
+                    "ok": True,
+                    "command": "eval_report",
+                    "result": stored.receipt.to_dict(),
+                    "error": None,
+                }
+            )
+        else:
+            sys.stdout.write(stored.report_markdown.decode("utf-8"))
+        return 0
+    if args.eval_command == "compare":
+        compare_result = compare_evaluations(paths, args.base_run_id, args.candidate_run_id)
+        if isinstance(compare_result, Err):
+            return _eval_error(compare_result.error.code)
+        payload = compare_result.value
+        if args.format == "json":
+            _print_json(
+                {
+                    "schema_version": 1,
+                    "ok": True,
+                    "command": "eval_compare",
+                    "result": payload,
+                    "error": None,
+                }
+            )
+        else:
+            sys.stdout.write(_comparison_markdown(payload))
+        return 0
+    parser.error("unknown eval subcommand")
+
+
 def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.command is None:
         if args.version:
@@ -3476,6 +3603,8 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         return _review_command_unavailable("apply", args, "UNAVAILABLE")
     if args.command == "recover":
         return _run_recover(args)
+    if args.command == "eval":
+        return _run_eval(args, parser)
     parser.error(f"unknown command: {args.command}")
 
 
