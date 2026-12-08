@@ -218,7 +218,7 @@ def _project_operation(
                 kind="PUBLISH_METADATA",
                 artifact="metadata",
                 target=item.target,
-                before=None,
+                before=before,
                 after=after,
                 blob=item.blob,
             )

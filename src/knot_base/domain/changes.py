@@ -398,6 +398,10 @@ class ReviewDecision:
     checkout: CheckoutBinding
     session_challenge: str
     reviewer: str
+    reviewed_digest: ContentHash | None = None
+    projection_digest: ContentHash | None = None
+    reviewed_scope: tuple[str, ...] = ()
+    acknowledgements: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.session_challenge:
@@ -415,6 +419,10 @@ class ApplyRequest:
     permission_scope: tuple[ArtifactKind, ...]
     checkout: CheckoutBinding
     session_challenge: str
+    reviewed_digest: ContentHash | None = None
+    projection_digest: ContentHash | None = None
+    reviewed_scope: tuple[str, ...] = ()
+    acknowledgements: tuple[str, ...] = ()
 
 
 _PERMIT_SEAL = object()
@@ -437,6 +445,12 @@ class ApplyPermit:
 
     def claim(self) -> Result[None]:
         return self._claim()
+
+
+def issue_permit(request: ApplyRequest, claim: Claim) -> ApplyPermit:
+    """Issue a permit inside the trusted process only; callers cannot forge the seal."""
+
+    return ApplyPermit._issue(request, claim)
 
 
 @dataclass(frozen=True, slots=True)

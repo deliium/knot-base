@@ -222,7 +222,7 @@ class ReviewedOperation:
             if self.before is None or self.after is not None or self.blob is not None or not self.destructive:
                 raise ValueError("deletes require an acknowledged preimage only")
         elif self.kind == "PUBLISH_METADATA":
-            if self.before is not None or self.after is None or self.blob is None:
+            if self.after is None or self.blob is None:
                 raise ValueError("metadata publication requires a postimage blob")
             if self.artifact != "metadata" or not self.after.path.value.startswith(_METADATA_ROOT):
                 raise ValueError("metadata publication is restricted to .knowledge/")

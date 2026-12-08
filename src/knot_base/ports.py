@@ -21,6 +21,7 @@ from knot_base.domain.identity import (
     CacheKey,
     JobId,
     NoteId,
+    ProposalId,
     Revision,
     SourceId,
     VaultRelativePath,
@@ -264,6 +265,17 @@ class ChangeApplier(Protocol):
     def apply(self, change: ChangeSet, permit: ApplyPermit) -> Result[ApplyReceipt]: ...
 
 
+class ReviewStateStore(Protocol):
+    def load(self, proposal_id: ProposalId) -> Result[dict[str, object] | None]: ...
+    def compare_and_swap(
+        self,
+        proposal_id: ProposalId,
+        expected_sequence: int | None,
+        payload: dict[str, object],
+    ) -> Result[None]: ...
+    def append_audit(self, proposal_id: ProposalId, payload: dict[str, object]) -> Result[None]: ...
+
+
 class CacheStore(Protocol):
     def get(self, key: CacheKey) -> Result[BlobRef | None]: ...
     def put(self, key: CacheKey, content: bytes) -> Result[BlobRef]: ...
@@ -309,6 +321,7 @@ __all__ = [
     "RetrievalProvider",
     "RetrievalStrategy",
     "ReviewGateway",
+    "ReviewStateStore",
     "SemanticIndex",
     "SourceByteReader",
     "SourceImporter",

@@ -199,9 +199,9 @@ Authority: the Original Request, current `.ai-factory/ROADMAP.md` and shipped v1
 - [x] Task 3: Import immutable predecessor drafts ([details](phase-01-contracts-and-intake.md#task-3-import-immutable-predecessor-drafts)) (depends on 2)
 
 ### Phase 2: Validation and authorization
-- [ ] Task 4: Validate the live vault and projected result ([details](phase-02-validation-and-authorization.md#task-4-validate-the-live-vault-and-projected-result)) (depends on 3)
-- [ ] Task 5: Render the exact review and allow explicit subsets ([details](phase-02-validation-and-authorization.md#task-5-render-the-exact-review-and-allow-explicit-subsets)) (depends on 4)
-- [ ] Task 6: Isolate human authority and audit transitions ([details](phase-02-validation-and-authorization.md#task-6-isolate-human-authority-and-audit-transitions)) (depends on 4, 5)
+- [x] Task 4: Validate the live vault and projected result ([details](phase-02-validation-and-authorization.md#task-4-validate-the-live-vault-and-projected-result)) (depends on 3)
+- [x] Task 5: Render the exact review and allow explicit subsets ([details](phase-02-validation-and-authorization.md#task-5-render-the-exact-review-and-allow-explicit-subsets)) (depends on 4)
+- [x] Task 6: Isolate human authority and audit transitions ([details](phase-02-validation-and-authorization.md#task-6-isolate-human-authority-and-audit-transitions)) (depends on 4, 5)
 
 ### Phase 3: CLI preflight and journal
 - [ ] Task 7: Expose the review CLI ([details](phase-03-cli-preflight-and-journal.md#task-7-expose-the-review-cli)) (depends on 5, 6)
