@@ -11,14 +11,14 @@ revision.
 | Field | Value |
 |---|---|
 | Branch | `main` |
-| Revision | `ad46c64` baseline plus the v1-08 remediation working tree |
-| Worktree | clean baseline; remediation changes reviewed before the follow-up commit |
+| Revision | `20d0ecc2c372ed73d683e71c0014fb8a574af56c` |
+| Worktree | clean after the remediation commit |
 | Interpreter | CPython 3.12.14 |
 | Platform | Linux 6.18.66-1-lts x86_64 |
 | Date recorded | 2026-12-08 |
 
-The untracked plan bundle is planning input, not source. No tracked edits were present,
-so the revision is the reviewed baseline for v1-08.
+The plan bundle records planning input, not runtime source. No unrelated tracked edits
+were present, so the revision is the reviewed remediation baseline for v1-08.
 
 ## Task 1 local gates
 
