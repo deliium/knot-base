@@ -205,6 +205,14 @@ def test_negative_fixtures_fail_closed() -> None:
     assert check_source("from pathlib import Path\nPath('x').write_bytes(b'x')\n", "knot_base.runtime.doctor")
     assert check_source("from knot_base.ports import ChangeApplier\n", "knot_base.adapters.fake")
     assert check_source("__import__('os')\n", "knot_base.ports")
+    assert check_source(
+        "from knot_base.domain.changes import ApplyPermit\n",
+        "knot_base.application.proposal_validation",
+    )
+    assert check_source(
+        "from knot_base.domain.changes import ApplyPermit\n",
+        "knot_base.adapters.review_state",
+    )
     assert check_source("import tests.fakes\n", "knot_base.ports")
     assert check_source("ApplyPermit._issue(request, claim)\n", "knot_base.runtime.doctor")
     assert check_source("import os\nos.open('x', os.O_WRONLY)\n", "knot_base.runtime.doctor")

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
+import pytest
 from tests.review_support import build_fixture
 
 from knot_base.adapters.apply_journal import ApplyJournal
@@ -145,6 +148,79 @@ def test_foreign_scratch_blocks(tmp_path: Path) -> None:
     result = applier.apply_reviewed(fixture.change(), _permit(fixture.change()))
     assert isinstance(result, Err)
     assert (vault / ".kb-txn" / "foreign").read_bytes() == b"do not adopt"
+    assert (vault / "notes/a.md").read_bytes() == fixture.files["notes/a.md"]
+
+
+def _run_worker(vault: Path, state: Path, crash_after: int, mode: str) -> subprocess.CompletedProcess[str]:
+    worker = Path(__file__).resolve().parents[1] / "fault_injection_worker.py"
+    return subprocess.run(
+        [sys.executable, str(worker), str(vault), str(state), str(crash_after), mode],
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+    )
+
+
+def _recover_applier(vault: Path, state: Path):
+    journal = ApplyJournal(DerivedStore(state), vault)
+    return VaultChangeApplier(
+        journal,
+        vault,
+        state_root_id="state-root",
+        read_blob=lambda _ref: Err(Error("UNAVAILABLE")),
+        transaction_id=lambda: "unused",
+    )
+
+
+@pytest.mark.parametrize("mode", ["before_step", "after_step", "after_done"])
+def test_subprocess_crash_at_step_barriers_is_recoverable(tmp_path: Path, mode: str) -> None:
+    fixture = build_fixture()
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    state = tmp_path / "state"
+    completed = _run_worker(vault, state, 0, mode)
+    assert completed.returncode == 9, (completed.returncode, completed.stdout, completed.stderr)
+    applier = _recover_applier(vault, state)
+    status = applier.recover("txn-crash", "status")
+    assert isinstance(status, Ok)
+    assert status.value.state == "APPLYING"
+    recovered = applier.recover("txn-crash", "rollback")
+    assert isinstance(recovered, Ok), recovered
+    assert (vault / "notes/a.md").read_bytes() == fixture.files["notes/a.md"]
+    assert not (vault / "notes/b.md").exists()
+    finalized = applier.recover("txn-crash", "finalize")
+    assert isinstance(finalized, Ok), finalized
+    assert not (vault / ".kb-txn").exists()
+
+
+def test_subprocess_crash_after_commit_finalizes_only(tmp_path: Path) -> None:
+    fixture = build_fixture()
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    state = tmp_path / "state"
+    completed = _run_worker(vault, state, 0, "after_commit")
+    assert completed.returncode == 9, (completed.returncode, completed.stdout, completed.stderr)
+    applier = _recover_applier(vault, state)
+    status = applier.recover("txn-crash", "status")
+    assert isinstance(status, Ok)
+    assert status.value.state == "COMMITTED"
+    finalized = applier.recover("txn-crash", "finalize")
+    assert isinstance(finalized, Ok), finalized
+    assert (vault / "notes/b.md").exists()
+    assert not (vault / ".kb-txn").exists()
+    assert fixture.files["notes/a.md"] != (vault / "notes/a.md").read_bytes()
+
+
+def test_interrupted_rollback_resumes(tmp_path: Path) -> None:
+    fixture = build_fixture()
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    state = tmp_path / "state"
+    assert _run_worker(vault, state, 0, "after_step").returncode == 9
+    assert _run_worker(vault, state, 0, "rollback_mid").returncode == 9
+    applier = _recover_applier(vault, state)
+    recovered = applier.recover("txn-crash", "rollback")
+    assert isinstance(recovered, Ok), recovered
     assert (vault / "notes/a.md").read_bytes() == fixture.files["notes/a.md"]
 
 

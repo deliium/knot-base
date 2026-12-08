@@ -191,6 +191,56 @@ def test_identity_intake_splices_only_the_id_scalar(tmp_path: Path) -> None:
     assert postimage.value == raw.replace(b"id: legacy", b"id: " + str(proposed).encode())
 
 
+def test_identity_add_id_inserts_with_frontmatter_style(tmp_path: Path) -> None:
+    from knot_base.domain.frontmatter import parse_frontmatter
+
+    root = tmp_path / "vault"
+    raw = _write_note(root, "notes/add.md", "---\ntitle: A\n---\nbody\n")
+    insertion = parse_frontmatter(raw).frontmatter.insertion_offset
+    proposed = NoteId.parse("44444444-4444-4444-8444-444444444444")
+    digest = ContentHash.of_bytes(b"inventory-add").value
+    payload = {
+        "schema_version": 1,
+        "inventory_digest": digest,
+        "base_git_head": "b" * 40,
+        "no_apply": True,
+        "findings": [],
+        "drafts": [
+            {
+                "draft_id": "a" * 64,
+                "path": "notes/add.md",
+                "operation": "add_id",
+                "current_id_raw": None,
+                "proposed_note_id": str(proposed),
+                "insertion_offset": insertion,
+                "base_note_hash": ContentHash.of_bytes(raw).value,
+                "base_inventory_digest": digest,
+                "base_git_head": "b" * 40,
+            }
+        ],
+    }
+    data = tmp_path / "data-add"
+    store = DerivedStore(data)
+    assert isinstance(store.write_json(CacheKey(f"drafts/identities/{digest}/set"), payload, max_bytes=65536), Ok)
+    readers = ReviewReaders(
+        cache=CompilerCache(None, DerivedStoreReader(data)),
+        identity_reader=DerivedStoreReader(data),
+        _store=store,
+        read_vault=lambda path, limit: (
+            Ok((root / path.value).read_bytes()) if (root / path.value).exists() else Err(Error("NOT_FOUND"))
+        ),
+        read_selected=lambda path, limit: Err(Error("UNAVAILABLE")),
+    )
+    loaded = load_review_origin(ReviewSelectors(origin="identity", draft_set_digest=digest), readers, _baseline())
+    assert isinstance(loaded, Ok), loaded
+    operation = loaded.value.change.operations[0]
+    assert operation.blob is not None
+    postimage = store.read_bytes(CacheKey(f"review/blob/{operation.blob.content_hash.value}"), 4096)
+    assert isinstance(postimage, Ok) and postimage.value is not None
+    assert b"id: " + str(proposed).encode() in postimage.value
+    assert postimage.value.count(b"---") >= 2
+
+
 def test_operator_manifest_requires_the_current_baseline(tmp_path: Path) -> None:
     root = tmp_path / "vault"
     note = _write_note(

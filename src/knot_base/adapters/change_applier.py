@@ -348,8 +348,11 @@ class VaultChangeApplier:
             root_fd = os.open(self._root, _DIR_FLAGS)
         except OSError:
             return err("UNSAFE_PATH")
+        executed = {event.ordinal for event in view.events if event.kind == "STEP_INTENT" and event.ordinal is not None}
         try:
             for step in reversed(view.manifest.steps):
+                if step.ordinal not in executed:
+                    continue
                 intent = TxnEvent(
                     _next_sequence(view),
                     "ROLLBACK_INTENT",
@@ -386,7 +389,10 @@ class VaultChangeApplier:
         try:
             current = read_at(parent_fd, name, limit=_MAX_FILE)
             if isinstance(current, Ok):
-                if step.after_hash is not None and ContentHash.of_bytes(current.value) != step.after_hash:
+                current_hash = ContentHash.of_bytes(current.value)
+                if step.before_hash is not None and current_hash == step.before_hash:
+                    return ok(None)
+                if step.after_hash is None or current_hash != step.after_hash:
                     return err("RECOVERY_REQUIRED")
                 removed = remove_file(parent_fd, name)
                 if isinstance(removed, Err):
