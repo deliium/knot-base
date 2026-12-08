@@ -5,7 +5,7 @@ Mode: ultra
 Plan ID: `v1-06-changeset-approval-safety`  
 Branch: `main`  
 Created: 2026-12-08  
-Status: **BLOCKED — conditional design; v1-05 review handoff incomplete**
+Status: **IMPLEMENTED — local gates green; release-only qualification remains operator-run**
 
 ## Original Request
 v1-06-changeset-approval-safety
