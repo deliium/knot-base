@@ -1,10 +1,10 @@
 <!-- aif:plan-mode:ultra -->
 # Ultra Implementation Plan: Human approvals, multi-file transactions and safe application
 
-Mode: ultra  
-Plan ID: `v1-06-changeset-approval-safety`  
-Branch: `main`  
-Created: 2026-12-08  
+Mode: ultra
+Plan ID: `v1-06-changeset-approval-safety`
+Branch: `main`
+Created: 2026-12-08
 Status: **IMPLEMENTED — local gates green; release-only qualification remains operator-run**
 
 ## Original Request
@@ -113,7 +113,7 @@ Cloud collaboration server, CRDT editing, auto-approval of model changes, extern
 
 ## Roadmap Linkage
 
-Milestone: "v1-06 — Review, apply and recovery"  
+Milestone: "v1-06 — Review, apply and recovery"
 Rationale: The current roadmap and v1-05 handoff assign this plan to v1-06; the milestone remains unchecked while P5 blocks implementation.
 
 ## Preflight Gates and Dependencies

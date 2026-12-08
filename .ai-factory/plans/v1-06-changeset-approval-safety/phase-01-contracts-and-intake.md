@@ -1,7 +1,7 @@
 # Phase 1: Contracts and intake
 
-Plan: [index.md](index.md)  
-Tasks: 1–3  
+Plan: [index.md](index.md)
+Tasks: 1–3
 Depends on: predecessor gates in the index; no feature implementation until Task 1 passes
 
 ## Objective

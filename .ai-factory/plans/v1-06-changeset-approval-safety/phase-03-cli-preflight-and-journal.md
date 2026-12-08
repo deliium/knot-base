@@ -1,7 +1,7 @@
 # Phase 3: CLI preflight and journal
 
-Plan: [index.md](index.md)  
-Tasks: 7–9  
+Plan: [index.md](index.md)
+Tasks: 7–9
 Depends on: Phase 2 / Tasks 4–6
 
 ## Objective

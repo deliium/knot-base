@@ -1,7 +1,7 @@
 # Phase 4: Apply, recovery and qualification
 
-Plan: [index.md](index.md)  
-Tasks: 10–12  
+Plan: [index.md](index.md)
+Tasks: 10–12
 Depends on: Phase 3 / Tasks 7–9, including concrete Git/lease coordination for production activation
 
 ## Objective

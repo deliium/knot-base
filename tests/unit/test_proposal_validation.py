@@ -44,7 +44,7 @@ def test_new_broken_links_and_lost_rich_content_require_acknowledgement() -> Non
 
     fixture = build_fixture()
     note_a = NoteId.parse("11111111-1111-4111-8111-111111111111")
-    broken = b"---\nid: 11111111-1111-4111-8111-111111111111\n---\n[[does-not-exist]]\n"
+    broken = b"---\nid: 11111111-1111-4111-8111-111111111111\n---\n[[does-not-exist]] [[other]]\n"
     blob = blob_for(broken)
     operation = make_operation(
         "operator:fixture",
@@ -65,7 +65,8 @@ def test_new_broken_links_and_lost_rich_content_require_acknowledgement() -> Non
     )
     validated = validate_proposal(updated.change(), updated.session())
     assert isinstance(validated, Ok)
-    assert any(ack.startswith("link:notes/a.md:") for ack in validated.value.acknowledgements)
+    assert "link:notes/a.md:does-not-exist" in validated.value.acknowledgements
+    assert "link:notes/a.md:other" not in validated.value.acknowledgements
 
     rich_before = b"---\nid: 22222222-2222-4222-8222-222222222222\n---\n| A | B |\n|---|---|\n"
     rich_after = b"---\nid: 22222222-2222-4222-8222-222222222222\n---\nno table\n"

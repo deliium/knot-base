@@ -314,13 +314,28 @@ def _link_targets(raw: bytes) -> tuple[str, ...]:
     return tuple(sorted(targets))
 
 
-def _resolve_link(target: str, known: frozenset[str]) -> bool:
-    candidate = target.rstrip("/")
-    if candidate in known or candidate.casefold() in {item.casefold() for item in known}:
-        return True
-    name = candidate.rsplit("/", 1)[-1]
-    matches = [item for item in known if item.rsplit("/", 1)[-1] == name]
-    return len(matches) == 1
+def _resolve_link(target: str, known: frozenset[str], source_path: VaultRelativePath) -> bool:
+    candidates: set[str] = {target.rstrip("/")}
+    leaf = target.rstrip("/").rsplit("/", 1)[-1]
+    if "." not in leaf:
+        candidates.add(f"{target.rstrip('/')}.md")
+    source_dir = source_path.parts[:-1]
+    for candidate in tuple(candidates):
+        if candidate.startswith("/"):
+            continue
+        parts = (*source_dir, *candidate.split("/"))
+        if ".." in parts:
+            continue
+        candidates.add("/".join(parts))
+    folded = {item.casefold() for item in known}
+    for candidate in candidates:
+        if candidate in known or candidate.casefold() in folded:
+            return True
+        name = candidate.rsplit("/", 1)[-1]
+        matches = [item for item in known if item.rsplit("/", 1)[-1] == name]
+        if len(matches) == 1:
+            return True
+    return False
 
 
 def _note_postimages(
@@ -364,12 +379,12 @@ def _validate_links(
     previously_broken: set[tuple[str, str]] = set()
     for path, content in before_notes:
         for target in _link_targets(content):
-            if not _resolve_link(target, frozen):
+            if not _resolve_link(target, frozen, path):
                 previously_broken.add((path.value, target))
     acknowledgements: set[str] = set()
     for path, content in after_notes:
         for target in _link_targets(content):
-            if _resolve_link(target, frozen):
+            if _resolve_link(target, frozen, path):
                 continue
             if (path.value, target) in previously_broken:
                 continue

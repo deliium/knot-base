@@ -214,6 +214,25 @@ identity drafts and source manifests live under `XDG_DATA_HOME/knot-base/...`. G
 manifests live in `tests/fixtures/expected/` and are rewritten only with
 `UPDATE_GOLDEN=1`. Use a dedicated pytest `--basetemp` under `/tmp/opencode` to avoid the
 shared-`/tmp` teardown warning. Offline demos are `bash ci/check-v1-02.sh` through
-`bash ci/check-v1-06.sh`; they are smoke-only and never invoke pytest/Ruff/mypy on their
-own. `ci/check-v1-06.sh` stages a real compiler draft, reviews/diffs it, approves and
-applies over a synthetic PTY operator, verifies preservation and finalises the journal.
+`bash ci/check-v1-06.sh`; they are smoke-level and do not replace the full gates.
+`ci/check-v1-06.sh` stages a real compiler draft, reviews/diffs it, approves and applies
+over a synthetic PTY operator, verifies preservation, finalises the journal, and runs
+the recovery/fault and local Git-pull test files.
+
+## v1-06 release qualification status
+
+Local v1-06 verification is green, but the following release-only gates are **NOT RUN**
+until an operator provisions artifacts:
+
+```bash
+.venv/bin/python tools/check_dependencies.py \
+  --phase artifacts --platform linux-x86_64-cpython312 \
+  --wheelhouse "$KB_WHEELHOUSE"
+unshare --user --map-root-user --net -- \
+  bash ci/check-linux.sh linux-x86_64-cpython312 "$KB_WHEELHOUSE"
+```
+
+This requires a reviewed offline wheelhouse, SBOM output, installed-wheel origin checks
+and a network namespace. No release evidence is claimed from the local suite. The
+first-party `CC0-1.0` public-release licensing question also remains open and is
+separate from dependency admission.

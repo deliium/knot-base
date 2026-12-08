@@ -1,7 +1,7 @@
 # Phase 2: Validation and authorization
 
-Plan: [index.md](index.md)  
-Tasks: 4–6  
+Plan: [index.md](index.md)
+Tasks: 4–6
 Depends on: Phase 1 / Tasks 1–3
 
 ## Objective
