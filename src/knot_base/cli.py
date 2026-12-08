@@ -3406,18 +3406,28 @@ def _run_proposals(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
     if args.proposals_command == "stage":
         return _run_proposals_stage(args)
     if args.proposals_command == "list":
-        configure_logging(sys.stderr, verbose=bool(args.verbose))
-        payload = {
-            "schema_version": 1,
-            "ok": True,
-            "command": "proposals_list",
-            "result": {"proposals": [], "cursor": None},
-            "error": None,
-        }
+        runtime = _review_runtime(args, "proposals_list")
+        if isinstance(runtime, int):
+            return runtime
+        state = _review_state(runtime.paths, runtime.root)
+        if isinstance(state, Err):
+            return _review_error("proposals_list", args, state.error)
+        heads = state.value.list_heads()
+        if isinstance(heads, Err):
+            return _review_error("proposals_list", args, heads.error)
+        proposals = list(heads.value)
+        limit = max(1, min(args.limit, 200))
+        page = proposals[:limit]
+        result: dict[str, object] = {"proposals": page, "cursor": None}
         if args.json:
-            _print_json(payload)
-        else:
+            _review_success("proposals_list", args, result, [])
+        elif not page:
             print("proposals: none")
+        else:
+            for item in page:
+                proposal = item.get("proposal_id")
+                version = item.get("revision_number")
+                print(f"{proposal}@{version} {item.get('state')} {item.get('review_digest')}")
         return 0
     if args.proposals_command == "show":
         return _run_proposals_show(args)

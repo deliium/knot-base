@@ -155,9 +155,6 @@ class VaultChangeApplier:
             state_root_id=self._state_root_id,
             steps=tuple(steps),
         )
-        begun = self._journal.begin(manifest)
-        if isinstance(begun, Err):
-            return begun
         for ordinal, content in preimages.items():
             staged = self._journal.stage_preimage(transaction_id, ordinal, content)
             if isinstance(staged, Err):
@@ -166,6 +163,9 @@ class VaultChangeApplier:
             staged = self._journal.stage_postimage(transaction_id, ordinal, content)
             if isinstance(staged, Err):
                 return staged
+        begun = self._journal.begin(manifest)
+        if isinstance(begun, Err):
+            return begun
         return ok(manifest)
 
     def _read_live(self, path: VaultRelativePath) -> Result[bytes]:
@@ -463,6 +463,24 @@ def _cleanup_marker(root: Path, transaction_id: str) -> None:
         try:
             marker = read_at(marker_fd, "marker", limit=4096)
             if isinstance(marker, Ok) and transaction_id.encode("ascii") in marker.value:
+                quarantine = open_subdirectory(marker_fd, "quarantine")
+                if isinstance(quarantine, Ok):
+                    try:
+                        owned = open_subdirectory(quarantine.value, transaction_id)
+                        if isinstance(owned, Ok):
+                            try:
+                                for entry in os.scandir(owned.value):
+                                    if entry.is_file(follow_symlinks=False):
+                                        with contextlib.suppress(OSError):
+                                            os.unlink(entry.name, dir_fd=owned.value)
+                            finally:
+                                os.close(owned.value)
+                            with contextlib.suppress(OSError):
+                                os.rmdir(transaction_id, dir_fd=quarantine.value)
+                        with contextlib.suppress(OSError):
+                            os.rmdir("quarantine", dir_fd=marker_fd)
+                    finally:
+                        os.close(quarantine.value)
                 with contextlib.suppress(OSError):
                     os.unlink("marker", dir_fd=marker_fd)
         finally:

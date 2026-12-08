@@ -50,7 +50,10 @@ def test_review_and_recovery_verbs_are_discoverable(tmp_path: Path) -> None:
 def test_read_only_list_and_disabled_mutations(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
-    code, stdout, stderr = invoke(["proposals", "list", "--json"], home)
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "a.md").write_text("# A\n", encoding="utf-8")
+    code, stdout, stderr = invoke(["proposals", "list", "--json", "--vault", str(vault)], home)
     assert code == 0, stderr
     assert json.loads(stdout)["result"]["proposals"] == []
     code, stdout, _stderr = invoke(

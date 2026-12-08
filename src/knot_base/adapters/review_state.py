@@ -86,6 +86,21 @@ class JsonReviewStateStore:
             MAX_REVISION_BYTES,
         )
 
+    def list_heads(self) -> Result[tuple[dict[str, object], ...]]:
+        keys = self._store.list_keys(CacheKey("review"))
+        if isinstance(keys, Err):
+            return keys
+        heads: list[dict[str, object]] = []
+        for key in keys.value:
+            if not str(key).endswith("/head"):
+                continue
+            payload = self._store.read_json(key, MAX_REVIEW_RECORD_BYTES)
+            if isinstance(payload, Err):
+                return payload
+            if payload.value is not None:
+                heads.append(payload.value)
+        return ok(tuple(sorted(heads, key=lambda item: str(item.get("proposal_id", "")))))
+
     def history(self, proposal_id: ProposalId) -> Result[tuple[dict[str, object], ...]]:
         keys = self._store.list_keys(CacheKey(f"review/{proposal_id}/audit"))
         if isinstance(keys, Err):

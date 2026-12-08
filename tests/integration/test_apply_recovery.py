@@ -68,7 +68,7 @@ def test_apply_writes_only_approved_effects_and_finalizes(tmp_path: Path) -> Non
     assert status.value.state == "COMMITTED"
     final = applier.recover("txn-test", "finalize")
     assert isinstance(final, Ok)
-    assert not (vault / ".kb-txn" / "marker").exists()
+    assert not (vault / ".kb-txn").exists()
 
 
 def test_foreign_approval_never_writes(tmp_path: Path) -> None:
