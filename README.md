@@ -64,6 +64,14 @@ an explicit reviewed profile, per-attempt consent and a closed JSON contract. Se
 [`docs/compiler.md`](docs/compiler.md) and
 [`docs/v1-05-v1-06-handoff.md`](docs/v1-05-v1-06-handoff.md).
 
+`kb proposals stage|show|diff|approve|reject|apply` turns an inert compiler, identity or
+operator draft into an exact reviewed transaction. Approval is bound to the review digest,
+scope and every acknowledgement; apply re-checks live hashes/UUIDs/Git state immediately
+before mutation, journals progress under private XDG state and supports restricted
+rollback/finalisation after interruption. Only this path writes canonical notes,
+attachments or `.knowledge/` records. See
+[`docs/approval-and-recovery.md`](docs/approval-and-recovery.md).
+
 - `kb doctor` is read-only. It inspects Python/Linux prerequisites, XDG paths, local
   configuration, vault selection and optional capabilities. It never scans notes,
   opens a socket or creates directories. The FTS5 check uses an in-memory virtual table.
@@ -149,6 +157,7 @@ git symbolic-ref --short HEAD   # must print: main
 - [`docs/vault-format.md`](docs/vault-format.md) — canonical vs local data
 - [`docs/knowledge-model.md`](docs/knowledge-model.md) — notes, claims, typed graph and provenance
 - [`docs/retrieval.md`](docs/retrieval.md) — offline hybrid search, citation and context rules
+- [`docs/approval-and-recovery.md`](docs/approval-and-recovery.md) — human approval, trusted apply and recovery
 - [`docs/v1-03-v1-04-handoff.md`](docs/v1-03-v1-04-handoff.md) — predecessor verification
 - [`docs/examples/`](docs/examples/) — example local configuration
 

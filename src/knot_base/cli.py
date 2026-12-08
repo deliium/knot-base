@@ -13,9 +13,15 @@ import os
 import sys
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
+from knot_base.adapters.apply_journal import ApplyJournal
+from knot_base.adapters.change_applier import VaultChangeApplier
+from knot_base.adapters.derived_store import DerivedStoreReader
 from knot_base.adapters.knowledge_graph import InMemoryKnowledgeGraph
+from knot_base.adapters.review_state import JsonReviewStateStore
+from knot_base.adapters.terminal_review import TerminalReviewGateway
 from knot_base.application.compiler import CompilerService
 from knot_base.application.compiler_cache import CompilerCache
 from knot_base.application.compiler_draft import draft_note, load_compiler_draft
@@ -26,9 +32,32 @@ from knot_base.application.knowledge_queries import inspect_evidence, resolve_en
 from knot_base.application.knowledge_snapshot import KnowledgeSnapshot, RecordInput, load_knowledge_snapshot
 from knot_base.application.links_report import build_links_report
 from knot_base.application.maintenance import prune_structural_cache
+from knot_base.application.proposal_intake import (
+    ReviewBaseline,
+    ReviewReaders,
+    ReviewSelectors,
+    load_review_origin,
+)
+from knot_base.application.proposal_review import (
+    project_review,
+    projection_from_payload,
+    projection_payload,
+    select_subset,
+)
+from knot_base.application.proposal_validation import Existence, LiveVaultSession, validate_proposal
 from knot_base.application.retrieval_graph import bounded_path
 from knot_base.application.retrieval_queries import RetrievalQueries
 from knot_base.application.retrieval_snapshot import RetrievalSnapshot, build_retrieval_snapshot
+from knot_base.application.review_workflow import (
+    build_apply_request,
+    load_record,
+    mark_validated,
+    new_record,
+    persist_transition,
+    record_approval,
+    record_rejection,
+    transition,
+)
 from knot_base.application.source_import import import_source as run_import
 from knot_base.application.source_import import stage_source
 from knot_base.application.structure import StructureScanRequest, scan_structure
@@ -47,6 +76,7 @@ from knot_base.bootstrap import (
     compose_retrieval_index,
     compose_source_reader,
     compose_source_store,
+    compose_state_store,
 )
 from knot_base.diagnostics import (
     DiagnosticSink,
@@ -54,6 +84,7 @@ from knot_base.diagnostics import (
     SystemIdFactory,
     configure_logging,
 )
+from knot_base.domain.changes import CheckoutBinding, revision_digest
 from knot_base.domain.compilation import (
     CompilationInput,
     CompilationLimits,
@@ -99,10 +130,19 @@ from knot_base.domain.knowledge_graph import GraphQuery
 from knot_base.domain.limits import MAX_MANIFEST_JSON_BYTES, MAX_NOTE_BYTES, MAX_SOURCE_BYTES
 from knot_base.domain.markdown import Frontmatter, MarkdownDocument
 from knot_base.domain.provenance import HttpOrigin, NoteAnchor, SourceAnchor, VaultPathOrigin
-from knot_base.domain.records import SourceRef
-from knot_base.domain.results import Err, Error, Ok, Result
+from knot_base.domain.records import BlobRef, SourceRef
+from knot_base.domain.results import Err, Error, Ok, Result, err, ok
 from knot_base.domain.retrieval import RetrievalLevel, RetrievalRequest
 from knot_base.domain.retrieval_index import SearchOptions
+from knot_base.domain.review_projection import ReviewProjection
+from knot_base.domain.reviewed_changes import (
+    ReviewedChangeSet,
+    decode_review_changeset,
+    review_digest,
+    review_payload,
+    review_scope,
+)
+from knot_base.domain.reviews import ReviewRecord
 from knot_base.domain.sources import build_source_manifest, source_id_for
 from knot_base.domain.structure import DocumentTree
 from knot_base.domain.tree_builder import build_document_tree
@@ -2629,6 +2669,186 @@ def _run_source(args: argparse.Namespace, parser: argparse.ArgumentParser) -> in
     parser.error("source requires a subcommand")
 
 
+def _review_state(paths: object, root: Path) -> Result[JsonReviewStateStore]:
+    from knot_base.runtime.paths import XdgPaths
+
+    if not isinstance(paths, XdgPaths):
+        return err("INTERNAL")
+    store = compose_state_store(paths, root)
+    if isinstance(store, Err):
+        return store
+    return ok(JsonReviewStateStore(store.value))
+
+
+def _review_data_reader(paths: object, root: Path) -> Result[DerivedStoreReader]:
+    from knot_base.runtime.paths import XdgPaths
+
+    if not isinstance(paths, XdgPaths):
+        return err("INTERNAL")
+    return compose_compiler_reader(paths, root)
+
+
+def _inventory_paths_digest(inventory: object) -> ContentHash:
+    from knot_base.domain.compilation import inventory_paths_digest
+    from knot_base.domain.vault import VaultInventory
+
+    if not isinstance(inventory, VaultInventory):
+        return ContentHash.of_bytes(b"inventory")
+    return inventory_paths_digest(tuple(entry.path for entry in inventory.entries))
+
+
+def _review_baseline(
+    inventory: object,
+    checkout_binding: CheckoutBinding,
+    git_head: str,
+) -> ReviewBaseline:
+    from knot_base.domain.vault import VaultInventory
+
+    paths = tuple(entry.path for entry in inventory.entries) if isinstance(inventory, VaultInventory) else ()
+    return ReviewBaseline(
+        base_revision=Revision(
+            revision_digest([(path, ContentHash.of_bytes(path.value.encode())) for path in paths], "review-vault")
+        ),
+        git_head=git_head,
+        policy_digest=ContentHash.of_bytes(b"v1-06-review-policy"),
+        checkout=checkout_binding,
+        inventory_digest=_inventory_paths_digest(inventory),
+        retrieval_generation=_inventory_paths_digest(inventory).value,
+    )
+
+
+def _review_readers(root: Path, paths: object, cache: CompilerCache) -> Result[ReviewReaders]:
+    from knot_base.runtime.paths import XdgPaths
+    from knot_base.runtime.safe_read import open_root, read_regular, read_selected_file
+
+    if not isinstance(paths, XdgPaths):
+        return err("INTERNAL")
+    data = compose_data_store(paths)
+    if isinstance(data, Err):
+        return data
+    reader = _review_data_reader(paths, root)
+    if isinstance(reader, Err):
+        return reader
+
+    def read_vault(path: VaultRelativePath, limit: int) -> Result[bytes]:
+        try:
+            with open_root(root) as root_fd:
+                return read_regular(root_fd, path, limit=limit)
+        except OSError:
+            return err("IO_FAILURE")
+
+    return ok(
+        ReviewReaders(
+            cache=cache,
+            identity_reader=reader.value,
+            _store=data.value,
+            read_vault=read_vault,
+            read_selected=lambda path, limit: read_selected_file(path, limit=limit),
+        )
+    )
+
+
+def _note_ids(root: Path, inventory: object) -> tuple[tuple[VaultRelativePath, NoteId], ...]:
+    from knot_base.domain.vault import VaultInventory
+
+    if not isinstance(inventory, VaultInventory):
+        return ()
+    parsed = _read_frontmatter(root, inventory)
+    found: list[tuple[VaultRelativePath, NoteId]] = []
+    for path, frontmatter in parsed:
+        if frontmatter is None or frontmatter.id_value is None:
+            continue
+        try:
+            found.append((path, NoteId.parse(frontmatter.id_value)))
+        except ValueError:
+            continue
+    return tuple(found)
+
+
+def _live_session_for(
+    root: Path,
+    paths: object,
+    change: object,
+    *,
+    inventory: object,
+    git_head: str,
+    checkout_binding: CheckoutBinding,
+    cache: CompilerCache,
+) -> Result[LiveVaultSession]:
+    from knot_base.domain.reviewed_changes import ReviewedChangeSet
+    from knot_base.runtime.safe_read import open_root, read_regular
+
+    if not isinstance(change, ReviewedChangeSet):
+        return err("INTERNAL")
+
+    def read_vault(path: VaultRelativePath, limit: int) -> Result[bytes]:
+        try:
+            with open_root(root) as root_fd:
+                return read_regular(root_fd, path, limit=limit)
+        except OSError:
+            return err("IO_FAILURE")
+
+    def read_blob(ref: BlobRef) -> Result[bytes]:
+        key = str(ref.key)
+        if key.startswith("compiler/blob/"):
+            return cache.read_blob(ref)
+        reader = _review_data_reader(paths, root)
+        if isinstance(reader, Err):
+            return reader
+        payload = reader.value.read_bytes(CacheKey(key), ref.size + 1)
+        if isinstance(payload, Err):
+            return payload
+        if payload.value is None:
+            return err("NOT_FOUND")
+        if ContentHash.of_bytes(payload.value) != ref.content_hash:
+            return err("IO_FAILURE")
+        return ok(payload.value)
+
+    def status(path: VaultRelativePath) -> Result[Existence]:
+        try:
+            descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except OSError:
+            return err("UNSAFE_PATH")
+        try:
+            for part in path.parts[:-1]:
+                try:
+                    next_descriptor = os.open(
+                        part,
+                        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                        dir_fd=descriptor,
+                    )
+                except FileNotFoundError:
+                    return ok("missing")
+                except OSError:
+                    return ok("unsafe")
+                os.close(descriptor)
+                descriptor = next_descriptor
+            try:
+                os.stat(path.parts[-1], dir_fd=descriptor, follow_symlinks=False)
+            except FileNotFoundError:
+                return ok("missing")
+            except OSError:
+                return ok("unsafe")
+            return ok("file")
+        finally:
+            os.close(descriptor)
+
+    return ok(
+        LiveVaultSession(
+            checkout=checkout_binding,
+            git_head=git_head,
+            base_revision=change.base_revision,
+            policy_digest=change.policy_digest,
+            inventory_digest=change.inventory_digest,
+            retrieval_generation=change.retrieval_generation,
+            read=read_vault,
+            read_blob=read_blob,
+            note_ids=_note_ids(root, inventory),
+            status=status,
+        )
+    )
+
+
 def _review_command_unavailable(command: str, args: argparse.Namespace, code: str = "UNAVAILABLE") -> int:
     clock = SystemClock()
     request_id = SystemIdFactory().new()
@@ -2637,16 +2857,560 @@ def _review_command_unavailable(command: str, args: argparse.Namespace, code: st
     return _finish_error(command, args, Error(code), str(request_id), sink)
 
 
+@dataclass(frozen=True, slots=True)
+class _ReviewRuntime:
+    root: Path
+    paths: XdgPaths
+    settings: Settings
+    request_id: str
+
+
+def _review_runtime(args: argparse.Namespace, command: str) -> _ReviewRuntime | int:
+    clock = SystemClock()
+    request_id = SystemIdFactory().new()
+    configure_logging(sys.stderr, verbose=bool(getattr(args, "verbose", False)))
+    sink = DiagnosticSink(sys.stderr, clock, request_id)
+    resolved = _resolve_root(args)
+    if isinstance(resolved, Err):
+        return _finish_error(command, args, resolved.error, str(request_id), sink)
+    root, paths, settings = resolved.value
+    return _ReviewRuntime(root, paths, settings, str(request_id))
+
+
+def _review_error(command: str, args: argparse.Namespace, error: Error) -> int:
+    clock = SystemClock()
+    request_id = SystemIdFactory().new()
+    configure_logging(sys.stderr, verbose=bool(getattr(args, "verbose", False)))
+    sink = DiagnosticSink(sys.stderr, clock, request_id)
+    return _finish_error(command, args, error, str(request_id), sink)
+
+
+def _review_success(command: str, args: argparse.Namespace, result: dict[str, object], text: list[str]) -> int:
+    if getattr(args, "json", False):
+        _print_json({"schema_version": 1, "ok": True, "command": command, "result": result, "error": None})
+    else:
+        for line in text:
+            print(line)
+    return 0
+
+
+def _load_review_bundle(
+    store: JsonReviewStateStore,
+    proposal_id: ProposalId,
+    revision: int,
+) -> Result[tuple[ReviewedChangeSet, ReviewProjection, ReviewRecord]]:
+    change_payload = store.read_revision(proposal_id, revision)
+    if isinstance(change_payload, Err):
+        return change_payload
+    if change_payload.value is None:
+        return err("NOT_FOUND")
+    try:
+        change = decode_review_changeset(json.dumps(change_payload.value).encode("utf-8"))
+    except ValueError:
+        return err("IO_FAILURE")
+    projection_payload = store.read_projection(proposal_id, revision)
+    if isinstance(projection_payload, Err):
+        return projection_payload
+    if projection_payload.value is None:
+        return err("NOT_FOUND")
+    projection = projection_from_payload(projection_payload.value)
+    if isinstance(projection, Err):
+        return projection
+    record = load_record(store, proposal_id)
+    if isinstance(record, Err):
+        return record
+    if record.value is None:
+        return err("NOT_FOUND")
+    return ok((change, projection.value, record.value))
+
+
+def _run_proposals_stage(args: argparse.Namespace) -> int:
+    command = "proposals_stage"
+    runtime = _review_runtime(args, command)
+    if isinstance(runtime, int):
+        return runtime
+    root, paths, settings = runtime.root, runtime.paths, runtime.settings
+    inventory = _inventory(root, settings)
+    if isinstance(inventory, Err):
+        return _review_error(command, args, inventory.error)
+    probe = compose_git_probe().probe(root)
+    git_head = probe.value.head if isinstance(probe, Ok) and probe.value.head else "0" * 40
+    identity = identify_vault(root)
+    if isinstance(identity, Err):
+        return _review_error(command, args, identity.error)
+    from knot_base.domain.changes import CheckoutBinding
+
+    checkout_binding = CheckoutBinding(identity.value.fingerprint, identity.value.device, identity.value.inode)
+    cache_result = compose_compiler_cache(paths, root)
+    if isinstance(cache_result, Err):
+        return _review_error(command, args, cache_result.error)
+    cache_store, derived_reader = cache_result.value
+    writer_cache = CompilerCache(cache_store, derived_reader)
+    reader_result = compose_compiler_reader(paths, root)
+    if isinstance(reader_result, Err):
+        return _review_error(command, args, reader_result.error)
+    readers_result = _review_readers(root, paths, writer_cache)
+    if isinstance(readers_result, Err):
+        return _review_error(command, args, readers_result.error)
+    baseline = _review_baseline(inventory.value, checkout_binding, git_head)
+    selectors = ReviewSelectors(
+        origin=args.origin,
+        proposal_id=ProposalId(args.proposal) if args.proposal else None,
+        version=args.version,
+        draft_set_digest=args.draft_set,
+        manifest_bytes=args.manifest.read_bytes() if args.manifest is not None else None,
+    )
+    loaded = load_review_origin(selectors, readers_result.value, baseline)
+    if isinstance(loaded, Err):
+        return _review_error(command, args, loaded.error)
+    change = loaded.value.change
+    if args.origin == "compiler" and (change.checkout != checkout_binding or change.git_head != git_head):
+        return _review_error(command, args, Error("STALE_REVISION"))
+    session = _live_session_for(
+        root,
+        paths,
+        change,
+        inventory=inventory.value,
+        git_head=change.git_head if args.origin == "compiler" else git_head,
+        checkout_binding=checkout_binding,
+        cache=writer_cache,
+    )
+    if isinstance(session, Err):
+        return _review_error(command, args, session.error)
+    validated = validate_proposal(change, session.value)
+    if isinstance(validated, Err):
+        return _review_error(command, args, validated.error)
+    projection = project_review(validated.value)
+    if isinstance(projection, Err):
+        return _review_error(command, args, projection.error)
+    state = _review_state(paths, root)
+    if isinstance(state, Err):
+        return _review_error(command, args, state.error)
+    record = new_record(change)
+    validated_record = mark_validated(change, record)
+    if isinstance(validated_record, Err):
+        return _review_error(command, args, validated_record.error)
+    existing = load_record(state.value, change.proposal_id)
+    if isinstance(existing, Err):
+        return _review_error(command, args, existing.error)
+    if existing.value is None or existing.value.review_digest != review_digest(change):
+        persisted = persist_transition(
+            state.value,
+            validated_record.value,
+            expected_sequence=existing.value.sequence if existing.value is not None else None,
+        )
+        if isinstance(persisted, Err):
+            return _review_error(command, args, persisted.error)
+    written_change = state.value.write_revision(change.proposal_id, change.revision_number, review_payload(change))
+    if isinstance(written_change, Err):
+        return _review_error(command, args, written_change.error)
+    written_projection = state.value.write_projection(
+        change.proposal_id,
+        change.revision_number,
+        projection_payload(projection.value),
+    )
+    if isinstance(written_projection, Err):
+        return _review_error(command, args, written_projection.error)
+    result = {
+        "proposal_id": str(change.proposal_id),
+        "version": change.revision_number,
+        "digest": review_digest(change).value,
+        "scope": list(review_scope(change)),
+        "acknowledgements": list(projection.value.acknowledgements),
+        "coverage": list(projection.value.checks),
+        "warnings": len(projection.value.risks),
+    }
+    return _review_success(
+        command,
+        args,
+        result,
+        [
+            f"proposal: {change.proposal_id}",
+            f"version: {change.revision_number}",
+            f"digest: {review_digest(change).value}",
+            f"paths: {len(review_scope(change))}",
+            f"acknowledgements: {len(projection.value.acknowledgements)}",
+        ],
+    )
+
+
+def _run_proposals_show(args: argparse.Namespace, *, diff_only: bool = False) -> int:
+    command = "proposals_diff" if diff_only else "proposals_show"
+    runtime = _review_runtime(args, command)
+    if isinstance(runtime, int):
+        return runtime
+    root, paths, _settings = runtime.root, runtime.paths, runtime.settings
+    state = _review_state(paths, root)
+    if isinstance(state, Err):
+        return _review_error(command, args, state.error)
+    bundle = _load_review_bundle(state.value, ProposalId(args.proposal), args.version)
+    if isinstance(bundle, Err):
+        return _review_error(command, args, bundle.error)
+    change, projection, _record = bundle.value
+    if diff_only:
+        text = projection.diff
+        if getattr(args, "json", False):
+            return _review_success(command, args, {"diff": text}, [])
+        print(text)
+        return 0
+    section = getattr(args, "section", None)
+    payload = projection_payload(projection)
+    if section == "structure":
+        payload = {
+            "proposal_id": projection.proposal_id,
+            "revision_number": projection.revision_number,
+            "review_digest": projection.review_digest.value,
+            "operations": payload["operations"],
+            "new_notes": payload["new_notes"],
+            "changed_notes": payload["changed_notes"],
+        }
+    elif section == "coverage":
+        payload = {"review_digest": projection.review_digest.value, "checks": payload["checks"]}
+    elif section == "assets":
+        payload = {"assets": payload["assets"]}
+    elif section == "links":
+        payload = {"scope": payload["scope"]}
+    elif section == "audit":
+        history = state.value.history(change.proposal_id)
+        payload = {"audit": list(history.value) if isinstance(history, Ok) else []}
+    if getattr(args, "json", False):
+        return _review_success(command, args, payload, [])
+    print(f"proposal: {projection.proposal_id}")
+    print(f"version: {projection.revision_number}")
+    print(f"digest: {projection.review_digest.value}")
+    for operation in projection.operations:
+        print(f"operation: {operation.ordinal} {operation.kind} {operation.target} {operation.note_id or ''}")
+    for risk in projection.risks:
+        print(f"risk: {risk}")
+    return 0
+
+
+def _run_proposals_approve(args: argparse.Namespace) -> int:
+    command = "proposals_approve"
+    runtime = _review_runtime(args, command)
+    if isinstance(runtime, int):
+        return runtime
+    root, paths, _settings = runtime.root, runtime.paths, runtime.settings
+    state = _review_state(paths, root)
+    if isinstance(state, Err):
+        return _review_error(command, args, state.error)
+    bundle = _load_review_bundle(state.value, ProposalId(args.proposal), args.version)
+    if isinstance(bundle, Err):
+        return _review_error(command, args, bundle.error)
+    change, projection, record = bundle.value
+    if review_digest(change).value != args.digest:
+        return _review_error(command, args, Error("APPROVAL_INVALID"))
+    gateway = TerminalReviewGateway()
+    confirmation = gateway.confirm(projection)
+    if isinstance(confirmation, Err):
+        return _review_error(command, args, confirmation.error)
+    approved = record_approval(
+        record,
+        projection,
+        acknowledged=confirmation.value.acknowledgements,
+        reviewer=confirmation.value.reviewer,
+        challenge=confirmation.value.challenge,
+    )
+    if isinstance(approved, Err):
+        return _review_error(command, args, approved.error)
+    persisted = persist_transition(state.value, approved.value, expected_sequence=record.sequence)
+    if isinstance(persisted, Err):
+        return _review_error(command, args, persisted.error)
+    result = {"proposal_id": args.proposal, "version": args.version, "state": "APPROVED"}
+    return _review_success(command, args, result, [f"approved: {args.proposal}@{args.version}"])
+
+
+def _run_proposals_reject(args: argparse.Namespace) -> int:
+    command = "proposals_reject"
+    runtime = _review_runtime(args, command)
+    if isinstance(runtime, int):
+        return runtime
+    root, paths, _settings = runtime.root, runtime.paths, runtime.settings
+    state = _review_state(paths, root)
+    if isinstance(state, Err):
+        return _review_error(command, args, state.error)
+    bundle = _load_review_bundle(state.value, ProposalId(args.proposal), args.version)
+    if isinstance(bundle, Err):
+        return _review_error(command, args, bundle.error)
+    change, _projection, record = bundle.value
+    if args.exclude:
+        subset = select_subset(change, frozenset(args.exclude))
+        if isinstance(subset, Err):
+            return _review_error(command, args, subset.error)
+        inventory = _inventory(root, _settings)
+        if isinstance(inventory, Err):
+            return _review_error(command, args, inventory.error)
+        probe = compose_git_probe().probe(root)
+        git_head = probe.value.head if isinstance(probe, Ok) and probe.value.head else "0" * 40
+        identity = identify_vault(root)
+        if isinstance(identity, Err):
+            return _review_error(command, args, identity.error)
+        from knot_base.domain.changes import CheckoutBinding
+
+        checkout_binding = CheckoutBinding(identity.value.fingerprint, identity.value.device, identity.value.inode)
+        reader_result = compose_compiler_reader(paths, root)
+        if isinstance(reader_result, Err):
+            return _review_error(command, args, reader_result.error)
+        cache = CompilerCache(None, reader_result.value)
+        session = _live_session_for(
+            root,
+            paths,
+            subset.value,
+            inventory=inventory.value,
+            git_head=git_head,
+            checkout_binding=checkout_binding,
+            cache=cache,
+        )
+        if isinstance(session, Err):
+            return _review_error(command, args, session.error)
+        validated = validate_proposal(subset.value, session.value)
+        if isinstance(validated, Err):
+            return _review_error(command, args, validated.error)
+        projection = project_review(validated.value)
+        if isinstance(projection, Err):
+            return _review_error(command, args, projection.error)
+        child = mark_validated(subset.value, new_record(subset.value))
+        if isinstance(child, Err):
+            return _review_error(command, args, child.error)
+        persisted = persist_transition(state.value, child.value, expected_sequence=record.sequence)
+        if isinstance(persisted, Err):
+            return _review_error(command, args, persisted.error)
+        state.value.write_revision(subset.value.proposal_id, subset.value.revision_number, review_payload(subset.value))
+        state.value.write_projection(
+            subset.value.proposal_id,
+            subset.value.revision_number,
+            projection_payload(projection.value),
+        )
+        return _review_success(
+            command,
+            args,
+            {
+                "proposal_id": str(subset.value.proposal_id),
+                "version": subset.value.revision_number,
+                "digest": review_digest(subset.value).value,
+            },
+            [f"selected subset: {subset.value.proposal_id}@{subset.value.revision_number}"],
+        )
+    rejected = record_rejection(record, args.reason or "rejected by operator")
+    if isinstance(rejected, Err):
+        return _review_error(command, args, rejected.error)
+    persisted = persist_transition(state.value, rejected.value, expected_sequence=record.sequence)
+    if isinstance(persisted, Err):
+        return _review_error(command, args, persisted.error)
+    return _review_success(
+        command,
+        args,
+        {"proposal_id": args.proposal, "version": args.version, "state": "REJECTED"},
+        [f"rejected: {args.proposal}@{args.version}"],
+    )
+
+
+def _run_proposals_apply(args: argparse.Namespace) -> int:
+    command = "proposals_apply"
+    runtime = _review_runtime(args, command)
+    if isinstance(runtime, int):
+        return runtime
+    root, paths, settings = runtime.root, runtime.paths, runtime.settings
+    state = _review_state(paths, root)
+    if isinstance(state, Err):
+        return _review_error(command, args, state.error)
+    bundle = _load_review_bundle(state.value, ProposalId(args.proposal), args.version)
+    if isinstance(bundle, Err):
+        return _review_error(command, args, bundle.error)
+    change, projection, record = bundle.value
+    if review_digest(change).value != args.digest:
+        return _review_error(command, args, Error("APPROVAL_INVALID"))
+    if record.state != "APPROVED":
+        return _review_error(command, args, Error("APPROVAL_REQUIRED"))
+    gateway = TerminalReviewGateway()
+    confirmation = gateway.confirm(projection, mode="apply")
+    if isinstance(confirmation, Err):
+        return _review_error(command, args, confirmation.error)
+    request = build_apply_request(
+        change,
+        projection,
+        record,
+        challenge=confirmation.value.challenge,
+        acknowledged=confirmation.value.acknowledgements,
+    )
+    if isinstance(request, Err):
+        return _review_error(command, args, request.error)
+    from knot_base.domain.changes import issue_permit
+
+    claimed = {"used": False}
+
+    def claim() -> Result[None]:
+        if claimed["used"]:
+            return err("APPROVAL_INVALID")
+        claimed["used"] = True
+        return ok(None)
+
+    permit = issue_permit(request.value, claim)
+    from knot_base.runtime.git_state import probe_apply_git
+    from knot_base.runtime.vault_coordination import check_pending, open_vault_lease
+
+    try:
+        with open_vault_lease(root, mode="exclusive") as lease:
+            pending = check_pending(lease.descriptor)
+            if isinstance(pending, Err):
+                return _review_error(command, args, pending.error)
+            if pending.value:
+                return _review_error(command, args, Error("RECOVERY_REQUIRED"))
+            observation = probe_apply_git(root, lease.descriptor)
+            if isinstance(observation, Err):
+                return _review_error(command, args, observation.error)
+            scope_paths = tuple(VaultRelativePath(item) for item in review_scope(change))
+            if observation.value.intersects(scope_paths):
+                return _review_error(command, args, Error("GIT_CONFLICT"))
+            inventory = _inventory(root, settings)
+            if isinstance(inventory, Err):
+                return _review_error(command, args, inventory.error)
+            identity = identify_vault(root)
+            if isinstance(identity, Err):
+                return _review_error(command, args, identity.error)
+            from knot_base.domain.changes import CheckoutBinding
+
+            checkout_binding = CheckoutBinding(identity.value.fingerprint, identity.value.device, identity.value.inode)
+            cache_result = compose_compiler_cache(paths, root)
+            if isinstance(cache_result, Err):
+                return _review_error(command, args, cache_result.error)
+            cache_store_apply, derived_reader_apply = cache_result.value
+            cache = CompilerCache(cache_store_apply, derived_reader_apply)
+            session = _live_session_for(
+                root,
+                paths,
+                change,
+                inventory=inventory.value,
+                git_head=observation.value.head,
+                checkout_binding=checkout_binding,
+                cache=cache,
+            )
+            if isinstance(session, Err):
+                return _review_error(command, args, session.error)
+            revalidated = validate_proposal(change, session.value)
+            if isinstance(revalidated, Err):
+                return _review_error(command, args, revalidated.error)
+            applying_record = transition(record, "APPLYING")
+            if isinstance(applying_record, Err):
+                return _review_error(command, args, applying_record.error)
+            applying = persist_transition(
+                state.value,
+                applying_record.value,
+                expected_sequence=record.sequence,
+            )
+            if isinstance(applying, Err):
+                return _review_error(command, args, applying.error)
+            journal = ApplyJournal(state.value._store, root)
+            transaction_id = ContentHash.of_bytes(
+                f"{change.proposal_id}:{change.revision_number}:{review_digest(change).value}:{confirmation.value.challenge}".encode()
+            ).value[:32]
+            applier = VaultChangeApplier(
+                journal,
+                root,
+                state_root_id=ContentHash.of_bytes(str(paths.state).encode()).value,
+                read_blob=session.value.read_blob,
+                transaction_id=lambda: transaction_id,
+            )
+            applied = applier.apply_reviewed(change, permit)
+            if isinstance(applied, Err):
+                failed_record = transition(applying_record.value, "FAILED")
+                if isinstance(failed_record, Ok):
+                    persist_transition(
+                        state.value,
+                        failed_record.value,
+                        expected_sequence=applying_record.value.sequence,
+                    )
+                return _review_error(command, args, applied.error)
+            applied_record = persist_transition(
+                state.value,
+                (lambda value: value)(transition(applying_record.value, "APPLIED").value),  # type: ignore[union-attr]
+                expected_sequence=applying_record.value.sequence,
+            )
+            if isinstance(applied_record, Err):
+                return _review_error(command, args, applied_record.error)
+            result = {
+                "proposal_id": str(change.proposal_id),
+                "version": change.revision_number,
+                "status": applied.value.status,
+                "resulting_revision": applied.value.resulting_revision,
+                "transaction_id": transaction_id,
+            }
+            return _review_success(
+                command,
+                args,
+                result,
+                [f"applied: {change.proposal_id}@{change.revision_number}", f"transaction: {transaction_id}"],
+            )
+    except OSError:
+        return _review_error(command, args, Error("BUSY"))
+
+
+def _run_recover(args: argparse.Namespace) -> int:
+    command = "recover"
+    runtime = _review_runtime(args, command)
+    if isinstance(runtime, int):
+        return runtime
+    root, paths, _settings = runtime.root, runtime.paths, runtime.settings
+    state = _review_state(paths, root)
+    if isinstance(state, Err):
+        return _review_error(command, args, state.error)
+    journal = ApplyJournal(state.value._store, root)
+    applier = VaultChangeApplier(
+        journal,
+        root,
+        state_root_id=ContentHash.of_bytes(str(paths.state).encode()).value,
+        read_blob=lambda _ref: err("UNAVAILABLE"),
+    )
+    action = "status" if args.status else "rollback" if args.rollback else "finalize"
+    if action != "status":
+        confirmation = _terminal_phrase(f"type {action} to continue: ")
+        if confirmation != action:
+            return _review_error(command, args, Error("APPROVAL_REQUIRED"))
+    recovered = applier.recover(args.transaction, action)
+    if isinstance(recovered, Err):
+        return _review_error(command, args, recovered.error)
+    result = {
+        "transaction_id": recovered.value.transaction_id,
+        "state": recovered.value.state,
+        "committed": recovered.value.committed,
+        "durability_uncertain": recovered.value.durability_uncertain,
+    }
+    return _review_success(command, args, result, [f"state: {recovered.value.state}"])
+
+
+def _terminal_phrase(prompt: str) -> str:
+    try:
+        import os as _os
+
+        descriptor = _os.open("/dev/tty", _os.O_RDONLY | _os.O_CLOEXEC)
+    except OSError:
+        return ""
+    try:
+        _os.write(2, prompt.encode("utf-8"))
+        chunks = bytearray()
+        while len(chunks) < 1024:
+            chunk = _os.read(descriptor, 1)
+            if not chunk or chunk in {b"\n", b"\r"}:
+                break
+            chunks.extend(chunk)
+        return bytes(chunks).decode("utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+    finally:
+        _os.close(descriptor)
+
+
 def _run_proposals(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
-    command = f"proposals_{args.proposals_command}"
     if args.proposals_command is None:
         parser.error("proposals requires a subcommand")
+    if args.proposals_command == "stage":
+        return _run_proposals_stage(args)
     if args.proposals_command == "list":
         configure_logging(sys.stderr, verbose=bool(args.verbose))
         payload = {
             "schema_version": 1,
             "ok": True,
-            "command": command,
+            "command": "proposals_list",
             "result": {"proposals": [], "cursor": None},
             "error": None,
         }
@@ -2655,13 +3419,17 @@ def _run_proposals(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
         else:
             print("proposals: none")
         return 0
-    if args.proposals_command in {"show", "diff"}:
-        return _review_command_unavailable(command, args, "NOT_FOUND")
-    return _review_command_unavailable(command, args, "UNAVAILABLE")
-
-
-def _run_recover(args: argparse.Namespace) -> int:
-    return _review_command_unavailable("recover", args, "UNAVAILABLE")
+    if args.proposals_command == "show":
+        return _run_proposals_show(args)
+    if args.proposals_command == "diff":
+        return _run_proposals_show(args, diff_only=True)
+    if args.proposals_command == "approve":
+        return _run_proposals_approve(args)
+    if args.proposals_command == "reject":
+        return _run_proposals_reject(args)
+    if args.proposals_command == "apply":
+        return _run_proposals_apply(args)
+    parser.error("unknown proposals subcommand")
 
 
 def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:

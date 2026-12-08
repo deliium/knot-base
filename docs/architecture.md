@@ -245,6 +245,17 @@ See `docs/adr/` for the records:
 - `0009-sqlite-fts5-admission.md` — official public-domain SQLite/FTS5 admission,
   runtime capability and non-adopted extensions.
 
+## Review and apply ownership (v1-06)
+
+`application/proposal_intake` projects compiler/identity/operator data into
+`domain/reviewed_changes`; `proposal_validation` rechecks live bytes, UUIDs, coverage,
+attachments and Git; `proposal_review` renders deterministic diffs and subsets;
+`review_workflow` owns lifecycle transitions; `adapters/terminal_review` provides the
+controlling-TTY challenge; `adapters/review_state` stores intent/audit under XDG state.
+Only `adapters/change_applier` (with `adapters/apply_journal` and
+`runtime/transaction_fs`/`vault_coordination`) may write canonical files. Retrieval,
+compiler, graph, cache and index code never receive a writer or permit.
+
 ## Foundation limits
 
 - Proposal manifest limits: 1,000 operations, 10,000 evidence mappings, 1 MiB

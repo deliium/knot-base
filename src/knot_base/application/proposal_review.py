@@ -183,6 +183,88 @@ def _projection_digest(projection: ReviewProjection) -> ContentHash:
     return ContentHash(hashlib.sha256(b"knot-base:review-projection:v1\x00" + encoded).hexdigest())
 
 
+def projection_from_payload(payload: dict[str, object]) -> Result[ReviewProjection]:
+    try:
+        raw_operations = payload["operations"]
+        if not isinstance(raw_operations, list):
+            return err("IO_FAILURE")
+        operations = tuple(
+            OperationSummary(
+                ordinal=int(str(item["ordinal"])),
+                op_id=str(item["op_id"]),
+                kind=str(item["kind"]),
+                artifact=str(item["artifact"]),
+                target=str(item["target"]),
+                note_id=str(item["note_id"]) if item.get("note_id") is not None else None,
+                before_hash=str(item["before_hash"]) if item.get("before_hash") is not None else None,
+                after_hash=str(item["after_hash"]) if item.get("after_hash") is not None else None,
+                destructive=bool(item["destructive"]),
+            )
+            for item in raw_operations
+            if isinstance(item, dict)
+        )
+
+        def strings(value: object) -> tuple[str, ...]:
+            if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+                raise ValueError("malformed projection list")
+            return tuple(value)
+
+        def assets(value: object) -> tuple[tuple[str, str], ...]:
+            if not isinstance(value, list):
+                raise ValueError("malformed projection assets")
+            result: list[tuple[str, str]] = []
+            for item in value:
+                if not isinstance(item, list) or len(item) != 2:
+                    raise ValueError("malformed projection asset")
+                result.append((str(item[0]), str(item[1])))
+            return tuple(result)
+
+        origin = payload["origin"]
+        if not isinstance(origin, dict):
+            raise ValueError("malformed projection origin")
+        projection = ReviewProjection(
+            schema_version=int(str(payload["schema_version"])),
+            proposal_id=str(payload["proposal_id"]),
+            revision_number=int(str(payload["revision_number"])),
+            review_digest=ContentHash(str(payload["review_digest"])),
+            origin_kind=str(origin["kind"]),
+            origin_ref=str(origin["ref"]),
+            scope=strings(payload["scope"]),
+            operations=operations,
+            new_notes=strings(payload["new_notes"]),
+            changed_notes=strings(payload["changed_notes"]),
+            assets=assets(payload["assets"]),
+            acknowledgements=strings(payload["acknowledgements"]),
+            risks=strings(payload["risks"]),
+            checks=strings(payload["checks"]),
+            diff=str(payload["diff"]),
+            projection_digest=ContentHash("0" * 64),
+        )
+    except (KeyError, TypeError, ValueError, IndexError):
+        return err("IO_FAILURE")
+    expected = _projection_digest(projection)
+    return ok(
+        ReviewProjection(
+            schema_version=projection.schema_version,
+            proposal_id=projection.proposal_id,
+            revision_number=projection.revision_number,
+            review_digest=projection.review_digest,
+            origin_kind=projection.origin_kind,
+            origin_ref=projection.origin_ref,
+            scope=projection.scope,
+            operations=projection.operations,
+            new_notes=projection.new_notes,
+            changed_notes=projection.changed_notes,
+            assets=projection.assets,
+            acknowledgements=projection.acknowledgements,
+            risks=projection.risks,
+            checks=projection.checks,
+            diff=projection.diff,
+            projection_digest=expected,
+        )
+    )
+
+
 def select_subset(change: ReviewedChangeSet, excluded_op_ids: frozenset[str]) -> Result[ReviewedChangeSet]:
     if not excluded_op_ids:
         return err("INVALID_ARGUMENT")
@@ -261,6 +343,7 @@ __all__ = [
     "OperationSummary",
     "ReviewProjection",
     "project_review",
+    "projection_from_payload",
     "projection_payload",
     "select_subset",
 ]

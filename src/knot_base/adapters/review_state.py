@@ -11,6 +11,7 @@ from knot_base.domain.results import Err, Result, err, ok
 from knot_base.ports import DerivedArtifactStore
 
 MAX_REVIEW_RECORD_BYTES = 64 * 1024
+MAX_REVISION_BYTES = 2 * 1024 * 1024
 
 
 def _head_key(proposal_id: ProposalId) -> CacheKey:
@@ -58,6 +59,32 @@ class JsonReviewStateStore:
             return err("INVALID_ARGUMENT")
         key = CacheKey(f"review/{proposal_id}/audit/{sequence:010d}")
         return self._store.write_json(key, payload, max_bytes=MAX_REVIEW_RECORD_BYTES)
+
+    def write_revision(self, proposal_id: ProposalId, revision: int, payload: dict[str, object]) -> Result[None]:
+        return self._store.write_json(
+            CacheKey(f"review/{proposal_id}/revisions/{revision:010d}/change"),
+            payload,
+            max_bytes=MAX_REVISION_BYTES,
+        )
+
+    def read_revision(self, proposal_id: ProposalId, revision: int) -> Result[dict[str, object] | None]:
+        return self._store.read_json(
+            CacheKey(f"review/{proposal_id}/revisions/{revision:010d}/change"),
+            MAX_REVISION_BYTES,
+        )
+
+    def write_projection(self, proposal_id: ProposalId, revision: int, payload: dict[str, object]) -> Result[None]:
+        return self._store.write_json(
+            CacheKey(f"review/{proposal_id}/revisions/{revision:010d}/projection"),
+            payload,
+            max_bytes=MAX_REVISION_BYTES,
+        )
+
+    def read_projection(self, proposal_id: ProposalId, revision: int) -> Result[dict[str, object] | None]:
+        return self._store.read_json(
+            CacheKey(f"review/{proposal_id}/revisions/{revision:010d}/projection"),
+            MAX_REVISION_BYTES,
+        )
 
     def history(self, proposal_id: ProposalId) -> Result[tuple[dict[str, object], ...]]:
         keys = self._store.list_keys(CacheKey(f"review/{proposal_id}/audit"))

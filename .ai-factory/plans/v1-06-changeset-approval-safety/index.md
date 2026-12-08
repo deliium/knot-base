@@ -209,9 +209,9 @@ Authority: the Original Request, current `.ai-factory/ROADMAP.md` and shipped v1
 - [x] Task 9: Implement durable preparation ([details](phase-03-cli-preflight-and-journal.md#task-9-implement-durable-preparation)) (depends on 6, 8)
 
 ### Phase 4: Apply, recovery and qualification
-- [ ] Task 10: Apply and recover exact effects ([details](phase-04-apply-recovery-and-qualification.md#task-10-apply-and-recover-exact-effects)) (depends on 4, 6, 8, 9)
-- [ ] Task 11: Wire contracts and enforce capability isolation ([details](phase-04-apply-recovery-and-qualification.md#task-11-wire-contracts-and-enforce-capability-isolation)) (depends on 7, 8, 10)
-- [ ] Task 12: Deliver the offline demonstration and recovery guide ([details](phase-04-apply-recovery-and-qualification.md#task-12-deliver-the-offline-demonstration-and-recovery-guide)) (depends on 11)
+- [x] Task 10: Apply and recover exact effects ([details](phase-04-apply-recovery-and-qualification.md#task-10-apply-and-recover-exact-effects)) (depends on 4, 6, 8, 9)
+- [x] Task 11: Wire contracts and enforce capability isolation ([details](phase-04-apply-recovery-and-qualification.md#task-11-wire-contracts-and-enforce-capability-isolation)) (depends on 7, 8, 10)
+- [x] Task 12: Deliver the offline demonstration and recovery guide ([details](phase-04-apply-recovery-and-qualification.md#task-12-deliver-the-offline-demonstration-and-recovery-guide)) (depends on 11)
 
 ## Commit Plan
 

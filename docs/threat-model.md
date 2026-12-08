@@ -58,7 +58,12 @@ Indices and logs are not authoritative; the canonical Git vault is.
   scaffold, not a sandbox.
 - Hash equality proves bytes, not meaning. A human reviewer remains responsible for
   editorial and semantic preservation.
-- Filesystem metadata checks are not a multi-process transaction. Real writes need the
-  v1-06 journal, locks and recovery tests.
+- POSIX multi-file rename is not atomic for external readers. v1-06 uses a durable journal,
+  no-clobber primitives, a cooperating-process lease and explicit rollback/finalisation,
+  but Obsidian/Git/sync should be paused during the short apply window.
+- Cooperative advisory locks are not honoured by arbitrary external writers. Same-UID
+  hostile code, raw Git pulls or an editor writing mid-transaction can still observe or
+  interfere with intermediate state; recovery preserves evidence and refuses ambiguous
+  objects instead of overwriting them.
 - First-party `LICENSE` is CC0-1.0, which is not OSI-approved. Any public release that
   claims OSI licensing must resolve this separately from dependency admission.

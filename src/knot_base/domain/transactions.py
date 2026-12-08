@@ -120,7 +120,17 @@ def is_terminal(state: TxnState) -> bool:
     return state in _TERMINAL
 
 
+@dataclass(frozen=True, slots=True)
+class RecoveryStatus:
+    transaction_id: str
+    state: TxnState
+    committed: bool
+    durability_uncertain: bool
+    detail: str = ""
+
+
 __all__ = [
+    "RecoveryStatus",
     "TxnEvent",
     "TxnEventKind",
     "TxnManifest",

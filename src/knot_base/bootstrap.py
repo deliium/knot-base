@@ -159,6 +159,21 @@ def compose_knowledge_reader(root: Path) -> KnowledgeReadSession:
     return KnowledgeReadSession(root)
 
 
+def compose_state_store(paths: XdgPaths, vault: Path) -> Result[DerivedStore]:
+    isolated = check_isolated(paths, vault)
+    if not isinstance(isolated, Ok):
+        return isolated
+    validated = validate_app_dirs(paths)
+    if not isinstance(validated, Ok):
+        return validated
+    try:
+        return ok(DerivedStore(paths.state))
+    except ValueError:
+        return err("UNSAFE_PATH")
+    except OSError:
+        return err("IO_FAILURE")
+
+
 def compose_data_store(paths: XdgPaths) -> Result[DerivedStore]:
     validated = validate_app_dirs(paths)
     if not isinstance(validated, Ok):

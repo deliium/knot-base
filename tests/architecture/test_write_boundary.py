@@ -22,12 +22,14 @@ ALLOWED_WRITER_HOLDERS = {
     "knot_base.ports",
     "knot_base.bootstrap",
     "knot_base.application.workflow",
+    "knot_base.adapters.change_applier",
 }
 ALLOWED_DERIVED_WRITERS = {
     "knot_base.adapters.derived_store",
     "knot_base.adapters.retrieval_fts",
     "knot_base.adapters.vector_store",
     "knot_base.adapters.apply_journal",
+    "knot_base.adapters.change_applier",
     "knot_base.runtime.transaction_fs",
 }
 WRITE_METHODS = {

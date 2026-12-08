@@ -103,6 +103,18 @@ content-addressed** expensive results (for example, cached embeddings or analyse
 It is a future `CacheStore` backend, never authoritative, never required, and never
 used for live SQLite databases, locks, mutable queues, secrets or running jobs.
 
+## Review and transaction state
+
+- Reviewed proposals, approval intent, audit events, transaction journals and staged
+  pre/postimages live under `XDG_STATE_HOME/knot-base/review/` and
+  `XDG_STATE_HOME/knot-base/transactions/` with owner-private modes. They are never
+  Git-synchronized and never replace canonical vault truth.
+- `.kb-txn` at the vault root is reserved for the short apply/recovery window. It is
+  excluded from KB inventories while active; an unexpected object at that name blocks.
+- `DELETE` removes a path from the working knowledge path only after a verified
+  `.knowledge/originals/sha256/<hash>` original exists. Removed objects are quarantined,
+  not permanently destroyed.
+
 ## Git behavior
 
 - The vault is a Git repository. Knot Base never creates branches, worktrees, pull

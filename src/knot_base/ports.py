@@ -68,8 +68,10 @@ from knot_base.domain.retrieval_index import (
     RetrievalExport,
     SearchOptions,
 )
+from knot_base.domain.reviewed_changes import ReviewedChangeSet
 from knot_base.domain.sources import ImportedSource
 from knot_base.domain.structure import DocumentTree
+from knot_base.domain.transactions import RecoveryStatus
 from knot_base.domain.vault import InventoryRules, VaultInventory
 
 
@@ -263,6 +265,8 @@ class ApprovalGateway(ReviewGateway, PermitVerifier, Protocol):
 
 class ChangeApplier(Protocol):
     def apply(self, change: ChangeSet, permit: ApplyPermit) -> Result[ApplyReceipt]: ...
+    def apply_reviewed(self, change: ReviewedChangeSet, permit: ApplyPermit) -> Result[ApplyReceipt]: ...
+    def recover(self, transaction_id: str, action: str) -> Result[RecoveryStatus]: ...
 
 
 class ReviewStateStore(Protocol):

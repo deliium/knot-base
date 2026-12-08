@@ -40,6 +40,7 @@ class LiveVaultSession:
     read: Callable[[VaultRelativePath, int], Result[bytes]]
     read_blob: Callable[[BlobRef], Result[bytes]]
     note_ids: tuple[tuple[VaultRelativePath, NoteId], ...] = ()
+    status: Callable[[VaultRelativePath], Result[Existence]] | None = None
 
     def note_id_for(self, path: VaultRelativePath) -> NoteId | None:
         return next((note_id for candidate, note_id in self.note_ids if candidate == path), None)
@@ -192,6 +193,8 @@ def _verify_effect(effect: FileEffect, session: LiveVaultSession) -> Result[byte
 
 
 def _existence(path: VaultRelativePath, session: LiveVaultSession) -> Result[Existence]:
+    if session.status is not None:
+        return session.status(path)
     read = session.read(path, MAX_VALIDATED_BYTES)
     if isinstance(read, Err):
         if read.error.code == "NOT_FOUND":
@@ -276,4 +279,4 @@ def _validate_coverage(change: ReviewedChangeSet, postimages: dict[str, bytes]) 
     return ok(None)
 
 
-__all__ = ["LiveVaultSession", "ValidatedReview", "validate_proposal"]
+__all__ = ["Existence", "LiveVaultSession", "ValidatedReview", "validate_proposal"]

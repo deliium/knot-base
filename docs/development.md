@@ -213,5 +213,7 @@ Derived state lives under `XDG_CACHE_HOME/knot-base/structural/...`; staged sour
 identity drafts and source manifests live under `XDG_DATA_HOME/knot-base/...`. Golden
 manifests live in `tests/fixtures/expected/` and are rewritten only with
 `UPDATE_GOLDEN=1`. Use a dedicated pytest `--basetemp` under `/tmp/opencode` to avoid the
-shared-`/tmp` teardown warning. The offline demo is `bash ci/check-v1-02.sh`; it is
-smoke-only and never invokes pytest/Ruff/mypy.
+shared-`/tmp` teardown warning. Offline demos are `bash ci/check-v1-02.sh` through
+`bash ci/check-v1-06.sh`; they are smoke-only and never invoke pytest/Ruff/mypy on their
+own. `ci/check-v1-06.sh` stages a real compiler draft, reviews/diffs it, approves and
+applies over a synthetic PTY operator, verifies preservation and finalises the journal.
