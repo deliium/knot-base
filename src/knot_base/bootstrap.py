@@ -6,12 +6,14 @@ review and apply capabilities from bleeding into each other.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from knot_base.adapters.derived_store import DerivedStore, DerivedStoreReader
 from knot_base.adapters.git_probe import RuntimeGitProbe
 from knot_base.adapters.importers import ImporterRegistry, default_registry
+from knot_base.adapters.knowledge_graph import InMemoryKnowledgeGraph
 from knot_base.adapters.knowledge_reader import KnowledgeReadSession
 from knot_base.adapters.llm_http import HttpChatCompletions
 from knot_base.adapters.markdown_parser import ObsidianMarkdownParser
@@ -20,9 +22,19 @@ from knot_base.adapters.retrieval_fts import FtsRetrievalIndex
 from knot_base.adapters.source_store import LocalSourceReader, LocalSourceStore
 from knot_base.adapters.vault_scan import FileSystemVaultInventoryProvider
 from knot_base.adapters.vector_store import FileVectorStore
+from knot_base.application.context_builder import BudgetedContextBuilder
+from knot_base.application.eval_retrieval import NativePair, NativeStudy, validate_native_pair
+from knot_base.application.knowledge_snapshot import load_knowledge_snapshot
+from knot_base.application.retrieval_queries import RetrievalQueries
+from knot_base.application.retrieval_snapshot import build_retrieval_snapshot
 from knot_base.domain.compilation import InferenceProfile
+from knot_base.domain.evaluation import NATIVE_ARM_IDS, ArmSpec, QueryV1, RetrievalTraceV1, SpanLocator
+from knot_base.domain.identity import Revision
 from knot_base.domain.records import EmbeddingModelInfo, EmbeddingRequest, LLMReply, LLMRequest, Vector
-from knot_base.domain.results import Ok, Result, err, ok
+from knot_base.domain.results import Err, Ok, Result, err, ok
+from knot_base.domain.retrieval import RetrievalLevel, RetrievalRequest
+from knot_base.domain.retrieval_index import SearchFeed, SearchOptions, SearchResponse
+from knot_base.domain.vault import InventoryRules
 from knot_base.ports import (
     AuditStore,
     CacheStore,
@@ -270,3 +282,209 @@ class UnavailableEmbeddingProvider:
 class UnavailableLLMProvider:
     def complete(self, request: LLMRequest) -> Result[LLMReply]:
         return err("UNAVAILABLE")
+
+
+_LEVEL: dict[str, RetrievalLevel] = {
+    "native-lexical": "L1_STRUCTURAL",
+    "native-lexical-graph": "L1_STRUCTURAL",
+    "native-l0": "L0_DIRECT",
+    "native-l1": "L1_STRUCTURAL",
+}
+_NATIVE_FEEDS: tuple[SearchFeed, ...] = ("identity", "lexical", "surface", "structural", "suffix")
+_LEXICAL_FEEDS: tuple[SearchFeed, ...] = ("identity", "lexical", "surface", "suffix")
+_QUERY_LIMIT = 10
+
+
+def _eval_request(query: QueryV1, revision: Revision, level: RetrievalLevel) -> RetrievalRequest:
+    return RetrievalRequest(query=query.text, limit=_QUERY_LIMIT, at=revision, level=level)
+
+
+def _eval_trace(
+    query: QueryV1, state: SearchResponse, generation: str, revision: str, elapsed_ms: int
+) -> RetrievalTraceV1:
+    ranked_notes: list[str] = []
+    ranked_spans: list[SpanLocator] = []
+    for hit in state.hits:
+        ranked_notes.append(hit.citation.note_id.value)
+        ranked_spans.append(
+            SpanLocator(
+                note_id=hit.citation.note_id.value,
+                start_byte=hit.citation.span.start_byte,
+                end_byte=hit.citation.span.end_byte,
+            )
+        )
+    served: list[SpanLocator] = []
+    if state.context is not None:
+        for record in state.context.records:
+            served.append(
+                SpanLocator(
+                    note_id=record.citation.note_id.value,
+                    start_byte=record.citation.span.start_byte,
+                    end_byte=record.citation.span.end_byte,
+                )
+            )
+    return RetrievalTraceV1(
+        query_id=query.query_id,
+        ranked_notes=tuple(ranked_notes),
+        ranked_spans=tuple(ranked_spans),
+        served_spans=tuple(served),
+        abstained=state.result.abstained,
+        generation=generation,
+        revision=revision,
+        diagnostics=state.diagnostics,
+        index_builds=1,
+        context_tokens=state.context.bundle.used_tokens if state.context is not None else 0,
+        elapsed_ms=elapsed_ms,
+    )
+
+
+def _eval_index(paths: XdgPaths, vault_root: Path) -> Result[FtsRetrievalIndex]:
+    validated = validate_app_dirs(paths)
+    if not isinstance(validated, Ok):
+        return validated
+    isolated = check_isolated(paths, vault_root)
+    if not isinstance(isolated, Ok):
+        return isolated
+    identity = identify_vault(vault_root)
+    if not isinstance(identity, Ok):
+        return identity
+    try:
+        return ok(FtsRetrievalIndex(paths.data, identity.value.fingerprint))
+    except ValueError:
+        return err("INVALID_ARGUMENT")
+
+
+def compose_eval_native_study(
+    vault_root: Path,
+    paths: XdgPaths,
+    queries: tuple[QueryV1, ...],
+    arm_id: str,
+    *,
+    rebuild: bool = True,
+) -> Result[NativeStudy]:
+    """Run one native evaluation arm through the production read-only seams."""
+
+    if arm_id not in NATIVE_ARM_IDS or not queries:
+        return err("INVALID_ARGUMENT")
+    level = _LEVEL[arm_id]
+    graph_enabled = arm_id == "native-lexical-graph"
+    feeds = _LEXICAL_FEEDS if arm_id in {"native-lexical", "native-lexical-graph"} else _NATIVE_FEEDS
+    session = KnowledgeReadSession(vault_root)
+    opened = session.open()
+    if isinstance(opened, Err):
+        return opened
+    try:
+        rules = InventoryRules()
+        scanned = session.scan(rules)
+        if isinstance(scanned, Err):
+            return scanned
+        snapshot = load_knowledge_snapshot(
+            scanned.value, session, ObsidianMarkdownParser(), session=session, rules=rules, retrieval=True
+        )
+        if isinstance(snapshot, Err):
+            return snapshot
+        view_result = build_retrieval_snapshot(snapshot.value)
+        if isinstance(view_result, Err):
+            return view_result
+        view = view_result.value
+        index_result = _eval_index(paths, vault_root)
+        if isinstance(index_result, Err):
+            return index_result
+        index = index_result.value
+        expected = snapshot.value.revision
+
+        def revalidate() -> Result[None]:
+            second = session.scan(rules)
+            if isinstance(second, Err):
+                return second
+            fresh = load_knowledge_snapshot(
+                second.value, session, ObsidianMarkdownParser(), session=session, rules=rules
+            )
+            if isinstance(fresh, Err):
+                return fresh
+            if fresh.value.revision != expected:
+                return err("STALE_REVISION")
+            return ok(None)
+
+        built = index.build(
+            revision=view.revision,
+            generation=view.generation,
+            units=view.units,
+            coverage=view.coverage,
+            tags_by_note={meta.note_id: meta.tags for meta in view.notes},
+            rebuild=rebuild,
+            revalidate=revalidate,
+        )
+        if isinstance(built, Err):
+            return built
+        graph = None
+        if graph_enabled:
+            graph = InMemoryKnowledgeGraph(
+                Revision(snapshot.value.revision.value),
+                snapshot.value.confirmed_relations(),
+                claims=snapshot.value.claims,
+                complete=snapshot.value.complete,
+            )
+        started = time.monotonic()
+        runner = RetrievalQueries(view, index, graph=graph, context=BudgetedContextBuilder(view))
+        traces: list[RetrievalTraceV1] = []
+        latencies: list[int] = []
+        for query in queries:
+            options = SearchOptions(
+                query=query.text,
+                limit=_QUERY_LIMIT,
+                level=level,
+                graph=graph_enabled,
+                dense="off",
+                feeds=feeds,
+            )
+            query_started = time.monotonic()
+            response = runner.search(_eval_request(query, view.revision, level), options)
+            latencies.append(int((time.monotonic() - query_started) * 1000))
+            if isinstance(response, Err):
+                return response
+            traces.append(_eval_trace(query, response.value, view.generation, view.revision, latencies[-1]))
+        index_bytes = sum(path.stat().st_size for path in paths.data.rglob("*") if path.is_file())
+        arm = ArmSpec(
+            arm_id=arm_id,
+            algorithm="native-retrieval",
+            status="EVALUATED",
+            graph=graph_enabled,
+            level=level,
+            feeds=feeds,
+        )
+        return ok(
+            NativeStudy(
+                arm=arm,
+                traces=tuple(traces),
+                generation=view.generation,
+                revision=view.revision,
+                index_builds=1,
+                elapsed_ms=int((time.monotonic() - started) * 1000),
+                store_root=str(paths.data),
+                query_latency_ms=tuple(latencies),
+                index_bytes=index_bytes,
+            )
+        )
+    finally:
+        session.close()
+
+
+def compose_eval_native_pair(
+    vault_root: Path,
+    lexical_paths: XdgPaths,
+    graph_paths: XdgPaths,
+    queries: tuple[QueryV1, ...],
+) -> Result[NativePair]:
+    if lexical_paths.data == graph_paths.data:
+        return err("INVALID_ARGUMENT")
+    lexical = compose_eval_native_study(vault_root, lexical_paths, queries, "native-lexical")
+    if isinstance(lexical, Err):
+        return lexical
+    graph = compose_eval_native_study(vault_root, graph_paths, queries, "native-lexical-graph")
+    if isinstance(graph, Err):
+        return graph
+    checked = validate_native_pair(lexical.value, graph.value)
+    if isinstance(checked, Err):
+        return checked
+    return ok(NativePair(lexical=lexical.value, lexical_graph=graph.value))

@@ -180,12 +180,12 @@ Authority: Original Request and project rules for v1-07 policy, current roadmap 
 ## Tasks
 
 ### Phase 1: Corpus and trust boundary
-- [ ] Task 1: Define the corpus and sealed judgments ([details](phase-01-corpus-and-trust.md#task-1-define-the-corpus-and-sealed-judgments))
-- [ ] Task 2: Isolate judgment data from workers ([details](phase-01-corpus-and-trust.md#task-2-isolate-judgment-data-from-workers)) (depends on 1)
+- [x] Task 1: Define the corpus and sealed judgments ([details](phase-01-corpus-and-trust.md#task-1-define-the-corpus-and-sealed-judgments))
+- [x] Task 2: Isolate judgment data from workers ([details](phase-01-corpus-and-trust.md#task-2-isolate-judgment-data-from-workers)) (depends on 1)
 
 ### Phase 2: Retrieval study and measurements
-- [ ] Task 3: Implement the arm controls ([details](phase-02-retrieval-study.md#task-3-implement-the-arm-controls)) (depends on 1, 2)
-- [ ] Task 4: Score evidence and operational cost ([details](phase-02-retrieval-study.md#task-4-score-evidence-and-operational-cost)) (depends on 3)
+- [x] Task 3: Implement the arm controls ([details](phase-02-retrieval-study.md#task-3-implement-the-arm-controls)) (depends on 1, 2)
+- [x] Task 4: Score evidence and operational cost ([details](phase-02-retrieval-study.md#task-4-score-evidence-and-operational-cost)) (depends on 3)
 
 ### Phase 3: Compiler fidelity and safety
 - [ ] Task 5: Score compiler fidelity independently ([details](phase-03-compiler-and-safety.md#task-5-score-compiler-fidelity-independently)) (depends on 1, 2, 4)
