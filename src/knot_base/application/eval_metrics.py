@@ -106,11 +106,9 @@ def _merge_intervals(spans: list[SpanLocator]) -> int:
     return total
 
 
-def coverage(judgment: JudgmentV1, served: tuple[SpanLocator, ...]) -> float:
-    if not judgment.evidence_groups:
-        return 1.0
-    covered = 0
-    for group in judgment.evidence_groups:
+def covered_groups(judgment: JudgmentV1, served: tuple[SpanLocator, ...]) -> set[int]:
+    covered: set[int] = set()
+    for index, group in enumerate(judgment.evidence_groups):
         if any(
             any(
                 alternative.note_id == span.note_id
@@ -120,8 +118,54 @@ def coverage(judgment: JudgmentV1, served: tuple[SpanLocator, ...]) -> float:
             )
             for span in served
         ):
-            covered += 1
-    return covered / len(judgment.evidence_groups)
+            covered.add(index)
+    return covered
+
+
+def coverage(judgment: JudgmentV1, served: tuple[SpanLocator, ...]) -> float:
+    if not judgment.evidence_groups:
+        return 1.0
+    return len(covered_groups(judgment, served)) / len(judgment.evidence_groups)
+
+
+def _citation_correct(
+    judgment: JudgmentV1, served: tuple[SpanLocator, ...], covered: set[int], trace: RetrievalTraceV1
+) -> float:
+    if not covered:
+        return 0.0
+    hashes = dict(trace.note_hashes)
+    correct = 0
+    for index in covered:
+        group = judgment.evidence_groups[index]
+        for alternative in group.alternatives:
+            if any(
+                alternative.note_id == span.note_id
+                and span.start_byte <= alternative.start_byte
+                and span.end_byte >= alternative.end_byte
+                for span in served
+            ):
+                observed = hashes.get(alternative.note_id)
+                if observed is None or observed == alternative.content_hash:
+                    correct += 1
+                break
+    return correct / len(covered)
+
+
+def _path_scores(judgment: JudgmentV1, served: tuple[SpanLocator, ...]) -> tuple[float | None, float | None]:
+    if not judgment.relation_paths:
+        return None, None
+    served_notes = {span.note_id for span in served}
+    returned = 0
+    supported = 0
+    for path in judgment.relation_paths:
+        endpoint_served = [endpoint in served_notes for endpoint in path.endpoints]
+        if any(endpoint_served):
+            returned += 1
+            if all(endpoint_served):
+                supported += 1
+    recall = supported / len(judgment.relation_paths)
+    precision = None if returned == 0 else supported / returned
+    return recall, precision
 
 
 def score_retrieval(
@@ -146,6 +190,14 @@ def score_retrieval(
     ndcg_sums: dict[int, float] = {k: 0.0 for k in k_values}
     mrr_sum = 0.0
     coverage_sum = 0.0
+    citation_sum = 0.0
+    citation_cases = 0
+    answer_sum = 0.0
+    answer_cases = 0
+    path_recall_sum = 0.0
+    path_precision_sum = 0.0
+    path_recall_cases = 0
+    path_precision_cases = 0
     redundancy_sums: list[float] = []
     outcomes: Counter[str] = Counter()
     scored = 0
@@ -171,9 +223,9 @@ def score_retrieval(
         served = _unique_spans(trace.served_spans)
 
         for k in k_values:
-            covered_groups = len(set(grades) & set(ranked_notes[:k]))
-            recall_sums[k] += covered_groups / len(grades)
-            precision_sums[k] += covered_groups / k
+            covered_notes = len(set(grades) & set(ranked_notes[:k]))
+            recall_sums[k] += covered_notes / len(grades)
+            precision_sums[k] += covered_notes / k
             ndcg_sums[k] += _ndcg(grades, ranked_notes, k)
             span_groups: set[int] = set()
             credited_slots = 0
@@ -191,7 +243,36 @@ def score_retrieval(
 
         covered = coverage(judgment, served)
         coverage_sum += covered
-        if trace.abstained or not served:
+        covered_indexes = covered_groups(judgment, served)
+        if covered_indexes:
+            citation_cases += 1
+            citation_sum += _citation_correct(judgment, served, covered_indexes, trace)
+        path_recall, path_precision = _path_scores(judgment, served)
+        if path_recall is not None:
+            path_recall_cases += 1
+            path_recall_sum += path_recall
+        if path_precision is not None:
+            path_precision_cases += 1
+            path_precision_sum += path_precision
+
+        if trace.answer_value is not None:
+            answer_cases += 1
+            correct_answer = any(
+                atom.value == trace.answer_value
+                and (not trace.answer_unit or not atom.unit or atom.unit == trace.answer_unit)
+                and (not trace.answer_version or not atom.version or atom.version == trace.answer_version)
+                for atom in judgment.atoms
+            )
+            answer_sum += 1.0 if correct_answer else 0.0
+            if correct_answer:
+                outcomes["correct_grounded"] += 1
+            elif covered >= 1.0:
+                outcomes["incorrect_with_evidence"] += 1
+            elif covered == 0.0:
+                outcomes["unsupported_answer"] += 1
+            else:
+                outcomes["partial_evidence"] += 1
+        elif trace.abstained or not served:
             outcomes["missing_evidence"] += 1
         elif covered >= 1.0:
             outcomes["correct_grounded_evidence"] += 1
@@ -205,9 +286,6 @@ def score_retrieval(
             redundancy_sums.append(1.0 - _merge_intervals(list(served)) / total_bytes)
 
     def metric(values: dict[int, float], k: int) -> MetricResult:
-        return _ratio(values.get(k, 0.0), scored)
-
-    def span_metric(values: dict[int, float], k: int) -> MetricResult:
         return _ratio(values.get(k, 0.0), scored)
 
     return ok(
@@ -226,6 +304,10 @@ def score_retrieval(
             ndcg_10=metric(ndcg_sums, 10),
             span_coverage=_ratio(coverage_sum, scored),
             span_redundancy=_ratio(sum(redundancy_sums), len(redundancy_sums)),
+            citation_correctness=_ratio(citation_sum, citation_cases),
+            answer_correctness=_ratio(answer_sum, answer_cases),
+            path_recall=_ratio(path_recall_sum, path_recall_cases),
+            path_precision=_ratio(path_precision_sum, path_precision_cases),
             outcome_counts=dict(outcomes),
             failed_queries=failed,
         )
@@ -271,9 +353,25 @@ class CostReport:
     p95_latency_ms: int
     cost_ms_per_correct: MetricResult
     tokens_per_correct: MetricResult
+    first_query_ms: int = 0
+    index_elapsed_ms: int = 0
+    peak_rss_bytes: int = 0
+    repeat_mismatches: int = 0
 
     def __post_init__(self) -> None:
-        if min(self.elapsed_ms, self.index_bytes, self.context_tokens, self.correct_grounded) < 0:
+        if (
+            min(
+                self.elapsed_ms,
+                self.index_bytes,
+                self.context_tokens,
+                self.correct_grounded,
+                self.first_query_ms,
+                self.index_elapsed_ms,
+                self.peak_rss_bytes,
+                self.repeat_mismatches,
+            )
+            < 0
+        ):
             raise ValueError("cost counters must be nonnegative")
         if self.p50_latency_ms < 0 or self.p95_latency_ms < 0:
             raise ValueError("latency percentiles must be nonnegative")
@@ -294,20 +392,33 @@ def score_cost(
     elapsed_ms: int,
     query_latency_ms: tuple[int, ...],
     index_bytes: int,
+    first_query_ms: int = 0,
+    index_elapsed_ms: int = 0,
+    peak_rss_bytes: int = 0,
+    repeat_mismatches: int = 0,
+    warm_latency_ms: tuple[int, ...] | None = None,
 ) -> CostReport:
     """Report operational cost with explicit units and zero-correct nulls."""
 
-    correct = report.outcome_counts.get("correct_grounded_evidence", 0)
+    if report.answer_correctness.denominator > 0:
+        correct = report.outcome_counts.get("correct_grounded", 0)
+    else:
+        correct = report.outcome_counts.get("correct_grounded_evidence", 0)
     context_tokens = sum(trace.context_tokens for trace in traces)
+    latencies = warm_latency_ms if warm_latency_ms is not None else query_latency_ms
     return CostReport(
         elapsed_ms=elapsed_ms,
         index_bytes=index_bytes,
         context_tokens=context_tokens,
         correct_grounded=correct,
-        p50_latency_ms=_nearest_rank(query_latency_ms, 0.50),
-        p95_latency_ms=_nearest_rank(query_latency_ms, 0.95),
+        p50_latency_ms=_nearest_rank(latencies, 0.50),
+        p95_latency_ms=_nearest_rank(latencies, 0.95),
         cost_ms_per_correct=_ratio(float(elapsed_ms), float(correct)),
         tokens_per_correct=_ratio(float(context_tokens), float(correct)),
+        first_query_ms=first_query_ms,
+        index_elapsed_ms=index_elapsed_ms,
+        peak_rss_bytes=peak_rss_bytes,
+        repeat_mismatches=repeat_mismatches,
     )
 
 
@@ -315,6 +426,7 @@ __all__ = [
     "DEFAULT_K_VALUES",
     "CostReport",
     "coverage",
+    "covered_groups",
     "note_grades",
     "score_cost",
     "score_retrieval",

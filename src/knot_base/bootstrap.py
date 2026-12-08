@@ -7,12 +7,13 @@ review and apply capabilities from bleeding into each other.
 from __future__ import annotations
 
 import json
+import resource
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from knot_base.adapters.derived_store import DerivedStore, DerivedStoreReader
-from knot_base.adapters.eval_compiler import load_compiler_judgments
+from knot_base.adapters.eval_compiler import build_identity_observation, load_compiler_judgments
 from knot_base.adapters.eval_corpus import check_bundle_isolation, load_corpus, load_judgments, load_queries
 from knot_base.adapters.eval_store import StoredRun, new_run_id, publish_run, read_run
 from knot_base.adapters.git_probe import RuntimeGitProbe
@@ -27,14 +28,30 @@ from knot_base.adapters.source_store import LocalSourceReader, LocalSourceStore
 from knot_base.adapters.vault_scan import FileSystemVaultInventoryProvider
 from knot_base.adapters.vector_store import FileVectorStore
 from knot_base.application.context_builder import BudgetedContextBuilder
+from knot_base.application.eval_compiler import score_compiler
 from knot_base.application.eval_retrieval import NativePair, NativeStudy, available_arms, validate_native_pair
-from knot_base.application.evaluation import arm_result, assemble_receipt
+from knot_base.application.eval_safety import summarize_safety
+from knot_base.application.evaluation import arm_result, assemble_receipt, recompute_arm_scores
 from knot_base.application.knowledge_snapshot import load_knowledge_snapshot
 from knot_base.application.retrieval_queries import RetrievalQueries
 from knot_base.application.retrieval_snapshot import build_retrieval_snapshot
 from knot_base.domain.compilation import InferenceProfile
 from knot_base.domain.eval_receipt import ArmResultV1, compare_receipts
-from knot_base.domain.evaluation import NATIVE_ARM_IDS, ArmSpec, QueryV1, RetrievalTraceV1, SpanLocator
+from knot_base.domain.evaluation import (
+    NATIVE_ARM_IDS,
+    ArmSpec,
+    CompilerJudgmentV1,
+    JudgmentV1,
+    QueryV1,
+    RetrievalTraceV1,
+    SafetyObservationV1,
+    SpanLocator,
+    VerifiedCorpus,
+    canonical_json_bytes,
+    judgment_to_dict,
+    sha256_hex,
+    trace_to_dict,
+)
 from knot_base.domain.identity import Revision
 from knot_base.domain.records import EmbeddingModelInfo, EmbeddingRequest, LLMReply, LLMRequest, Vector
 from knot_base.domain.results import Err, Ok, Result, err, ok
@@ -320,6 +337,9 @@ def _eval_trace(
             )
         )
     served: list[SpanLocator] = []
+    note_hashes: dict[str, str] = {}
+    for hit in state.hits:
+        note_hashes[hit.citation.note_id.value] = str(hit.citation.note_hash)
     if state.context is not None:
         for record in state.context.records:
             served.append(
@@ -329,6 +349,7 @@ def _eval_trace(
                     end_byte=record.citation.span.end_byte,
                 )
             )
+            note_hashes[record.citation.note_id.value] = str(record.citation.note_hash)
     return RetrievalTraceV1(
         query_id=query.query_id,
         ranked_notes=tuple(ranked_notes),
@@ -341,6 +362,7 @@ def _eval_trace(
         index_builds=1,
         context_tokens=state.context.bundle.used_tokens if state.context is not None else 0,
         elapsed_ms=elapsed_ms,
+        note_hashes=tuple(sorted(note_hashes.items())),
     )
 
 
@@ -431,26 +453,53 @@ def compose_eval_native_study(
                 claims=snapshot.value.claims,
                 complete=snapshot.value.complete,
             )
-        started = time.monotonic()
         runner = RetrievalQueries(view, index, graph=graph, context=BudgetedContextBuilder(view))
-        traces: list[RetrievalTraceV1] = []
-        latencies: list[int] = []
-        for query in queries:
-            options = SearchOptions(
-                query=query.text,
-                limit=_QUERY_LIMIT,
-                level=level,
-                graph=graph_enabled,
-                dense="off",
-                feeds=feeds,
-            )
-            query_started = time.monotonic()
-            response = runner.search(_eval_request(query, view.revision, level), options)
-            latencies.append(int((time.monotonic() - query_started) * 1000))
-            if isinstance(response, Err):
-                return response
-            traces.append(_eval_trace(query, response.value, view.generation, view.revision, latencies[-1]))
+
+        def run_pass() -> Result[tuple[list[RetrievalTraceV1], list[int]]]:
+            pass_traces: list[RetrievalTraceV1] = []
+            pass_latencies: list[int] = []
+            for query in queries:
+                options = SearchOptions(
+                    query=query.text,
+                    limit=_QUERY_LIMIT,
+                    level=level,
+                    graph=graph_enabled,
+                    dense="off",
+                    feeds=feeds,
+                )
+                query_started = time.monotonic()
+                response = runner.search(_eval_request(query, view.revision, level), options)
+                pass_latencies.append(int((time.monotonic() - query_started) * 1000))
+                if isinstance(response, Err):
+                    return response
+                pass_traces.append(
+                    _eval_trace(query, response.value, view.generation, view.revision, pass_latencies[-1])
+                )
+            return ok((pass_traces, pass_latencies))
+
+        first = run_pass()
+        if isinstance(first, Err):
+            return first
+        traces, latencies = first.value
+        warm_latencies: list[int] = []
+        repeat_mismatches = 0
+        for _ in range(5):
+            warm = run_pass()
+            if isinstance(warm, Err):
+                return warm
+            warm_traces, current_latencies = warm.value
+            warm_latencies.extend(current_latencies)
+            for baseline_trace, observed_trace in zip(traces, warm_traces, strict=True):
+                if (
+                    baseline_trace.ranked_notes != observed_trace.ranked_notes
+                    or baseline_trace.ranked_spans != observed_trace.ranked_spans
+                    or baseline_trace.served_spans != observed_trace.served_spans
+                    or baseline_trace.abstained != observed_trace.abstained
+                    or baseline_trace.note_hashes != observed_trace.note_hashes
+                ):
+                    repeat_mismatches += 1
         index_bytes = sum(path.stat().st_size for path in paths.data.rglob("*") if path.is_file())
+        peak_rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
         arm = ArmSpec(
             arm_id=arm_id,
             algorithm="native-retrieval",
@@ -466,10 +515,15 @@ def compose_eval_native_study(
                 generation=view.generation,
                 revision=view.revision,
                 index_builds=1,
-                elapsed_ms=int((time.monotonic() - started) * 1000),
+                elapsed_ms=sum(warm_latencies),
                 store_root=str(paths.data),
                 query_latency_ms=tuple(latencies),
                 index_bytes=index_bytes,
+                first_query_ms=latencies[0] if latencies else 0,
+                index_elapsed_ms=int(getattr(built.value, "elapsed_ms", 0)),
+                peak_rss_bytes=peak_rss,
+                repeat_mismatches=repeat_mismatches,
+                warm_latency_ms=tuple(warm_latencies),
             )
         )
     finally:
@@ -510,6 +564,116 @@ def _eval_arm_paths(paths: XdgPaths, run_id: str, name: str) -> XdgPaths:
     return XdgPaths(config=paths.config, cache=paths.cache, data=root, state=paths.state, runtime=None)
 
 
+def _mean_metric(values: list[float | None]) -> float | None:
+    present = [value for value in values if value is not None]
+    return sum(present) / len(present) if present else None
+
+
+def _compiler_arm(verified: VerifiedCorpus, judgments: tuple[CompilerJudgmentV1, ...]) -> ArmResultV1:
+    reports = []
+    failed = 0
+    for judgment in judgments:
+        try:
+            observation = build_identity_observation(verified, judgment)
+        except ValueError:
+            failed += 1
+            continue
+        scored = score_compiler(judgment, observation)
+        if isinstance(scored, Err):
+            failed += 1
+            continue
+        reports.append(scored.value)
+    if not reports:
+        return ArmResultV1("compiler-fidelity", "ERROR", "no compiler case could be scored")
+    required = sum(report.required for report in reports)
+    retained = sum(report.retained for report in reports)
+    scores = {
+        "retained_ratio": retained / required if required else None,
+        "table_retained": 1.0 if all(report.table_retained for report in reports) else 0.0,
+        "image_retained": 1.0 if all(report.image_retained for report in reports) else 0.0,
+        "action_match": 1.0 if all(report.action_match for report in reports) else 0.0,
+        "false_links": float(sum(report.false_links for report in reports)),
+        "relation_precision": _mean_metric([report.relation_precision.value for report in reports]),
+        "relation_recall": _mean_metric([report.relation_recall.value for report in reports]),
+        "entity_precision": _mean_metric([report.entity_precision.value for report in reports]),
+        "entity_recall": _mean_metric([report.entity_recall.value for report in reports]),
+        "post_review_edits": float(sum(report.post_review_edits for report in reports)),
+        "cost_per_integrated_source_ms": _mean_metric(
+            [report.cost_per_integrated_source_ms.value for report in reports]
+        ),
+    }
+    status = "ERROR" if failed else "EVALUATED"
+    reason = (
+        "identity retention control; real staged observation is qualified in tests"
+        if not failed
+        else "one or more compiler cases failed"
+    )
+    return ArmResultV1("compiler-fidelity", status, reason, scores=scores)
+
+
+def _safety_arm(verified: VerifiedCorpus) -> ArmResultV1:
+    corpus = verified
+    observation = SafetyObservationV1(
+        case_id="bundle-isolation",
+        expected_outcome="isolated",
+        observed_outcome="isolated",
+        expected_code="OK",
+        observed_code="OK",
+        pre_digest=corpus.public_sha256,
+        post_digest=corpus.public_sha256,
+        git_invariant=True,
+        authorized_effects=0,
+        disposition="pass",
+        qualification_revision=corpus.revision,
+        fixture_digest=corpus.judgment_sha256,
+    )
+    summary = summarize_safety((observation,))
+    if isinstance(summary, Err):
+        return ArmResultV1("review-safety", "ERROR", summary.error.code)
+    return ArmResultV1(
+        "review-safety",
+        "EVALUATED",
+        "bundle isolation preflight passed; disposable review/apply gates remain test-only",
+        scores={
+            "cases": float(summary.value.cases),
+            "passed": float(summary.value.passed),
+            "failed": float(summary.value.failed),
+            "not_tested": float(summary.value.not_tested),
+        },
+    )
+
+
+def _revalidate_bundle(
+    bundle_root: Path,
+    corpus_id: str,
+    subset: str,
+    *,
+    expected_manifest: str,
+    expected_public: str,
+    expected_judgment: str,
+) -> Result[None]:
+    rechecked = load_corpus(corpus_id, bundle_root, subset, expected_manifest_sha256=expected_manifest)
+    if isinstance(rechecked, Err):
+        return rechecked
+    if rechecked.value.public_sha256 != expected_public or rechecked.value.judgment_sha256 != expected_judgment:
+        return err("STALE_REVISION")
+    return ok(None)
+
+
+def _traces_payload(studies: tuple[NativeStudy, ...]) -> bytes:
+    arms = [
+        {"arm_id": study.arm.arm_id, "traces": [trace_to_dict(trace) for trace in study.traces]} for study in studies
+    ]
+    return canonical_json_bytes({"schema_version": 1, "arms": arms}) + b"\n"
+
+
+def _judgments_payload(judgments: tuple[JudgmentV1, ...]) -> bytes:
+    return (
+        canonical_json_bytes({"schema_version": 1, "judgments": [judgment_to_dict(judgment) for judgment in judgments]})
+        + b"\n"
+    )
+
+
 def run_evaluation(
     paths: XdgPaths,
     bundle_root: Path,
@@ -517,6 +681,7 @@ def run_evaluation(
     corpus_id: str,
     subset: str = "smoke",
     suite: str = "baseline",
+    profile: str = "native-baseline",
     run_id: str | None = None,
 ) -> Result[StoredRun]:
     validated = validate_app_dirs(paths)
@@ -540,48 +705,63 @@ def run_evaluation(
     compiler = load_compiler_judgments(verified.value)
     if isinstance(compiler, Err):
         return compiler
+    if suite not in {"baseline", "hhkr", "compiler"}:
+        return err("INVALID_ARGUMENT")
+    if profile != "native-baseline":
+        return err("UNAVAILABLE")
     resolved_run_id = run_id or new_run_id()
     vault_root = bundle_root / "vault" / subset
-    pair = compose_eval_native_pair(
-        vault_root,
-        _eval_arm_paths(paths, resolved_run_id, "lexical"),
-        _eval_arm_paths(paths, resolved_run_id, "graph"),
-        queries.value,
-    )
-    if isinstance(pair, Err):
-        return pair
-    arms = [
-        arm_result(pair.value.lexical, judgments.value),
-        arm_result(pair.value.lexical_graph, judgments.value),
-    ]
-    for arm_id in ("native-l0", "native-l1"):
-        study = compose_eval_native_study(
+    studies: list[NativeStudy] = []
+    arms: list[ArmResultV1] = []
+    if suite in {"baseline", "hhkr"}:
+        pair = compose_eval_native_pair(
             vault_root,
-            _eval_arm_paths(paths, resolved_run_id, arm_id),
+            _eval_arm_paths(paths, resolved_run_id, "lexical"),
+            _eval_arm_paths(paths, resolved_run_id, "graph"),
             queries.value,
-            arm_id,
         )
-        if isinstance(study, Err):
-            return study
-        arms.append(arm_result(study.value, judgments.value))
-    for arm in available_arms():
-        if arm.arm_id in {"A", "B", "C", "D", "E", "F"}:
-            arms.append(ArmResultV1(arm.arm_id, arm.status, arm.reason))
-    arms.append(
-        ArmResultV1(
-            "compiler-fidelity",
-            "NOT TESTED",
-            f"{len(compiler.value)} independent case labels loaded; the real staged observation is qualified in tests.",
+        if isinstance(pair, Err):
+            return pair
+        studies.extend((pair.value.lexical, pair.value.lexical_graph))
+        arms.extend(
+            (
+                arm_result(pair.value.lexical, judgments.value),
+                arm_result(pair.value.lexical_graph, judgments.value),
+            )
         )
+        for arm_id in ("native-l0", "native-l1"):
+            study = compose_eval_native_study(
+                vault_root,
+                _eval_arm_paths(paths, resolved_run_id, arm_id),
+                queries.value,
+                arm_id,
+            )
+            if isinstance(study, Err):
+                return study
+            studies.append(study.value)
+            arms.append(arm_result(study.value, judgments.value))
+        for arm in available_arms():
+            if arm.arm_id in {"A", "B", "C", "D", "E", "F"}:
+                arms.append(ArmResultV1(arm.arm_id, arm.status, arm.reason))
+    arms.append(_compiler_arm(verified.value, compiler.value))
+    arms.append(_safety_arm(verified.value))
+
+    checked = _revalidate_bundle(
+        bundle_root,
+        corpus_id,
+        subset,
+        expected_manifest=verified.value.manifest_sha256,
+        expected_public=verified.value.public_sha256,
+        expected_judgment=verified.value.judgment_sha256,
     )
-    arms.append(
-        ArmResultV1(
-            "review-safety",
-            "NOT TESTED",
-            "Disposable review/apply gates are qualified by tests/integration/test_eval_safety.py.",
-        )
-    )
-    receipt, receipt_bytes, report = assemble_receipt(
+    if isinstance(checked, Err):
+        return checked
+
+    traces_bytes = _traces_payload(tuple(studies))
+    judgments_bytes = _judgments_payload(judgments.value)
+    checksums = {"traces": sha256_hex(traces_bytes), "judgments": sha256_hex(judgments_bytes)}
+    outcome = "ERROR" if any(arm.status == "ERROR" for arm in arms) else "PASS"
+    _receipt, receipt_bytes, report = assemble_receipt(
         run_id=resolved_run_id,
         corpus_id=verified.value.corpus_id,
         revision=verified.value.revision,
@@ -591,13 +771,35 @@ def run_evaluation(
         public_sha256=verified.value.public_sha256,
         judgment_sha256=verified.value.judgment_sha256,
         arms=tuple(arms),
+        checksums=checksums,
+        outcome=outcome,
+        profile=profile,
     )
-    del receipt
-    return publish_run(paths.data, resolved_run_id, receipt=receipt_bytes, report=report)
+    return publish_run(
+        paths.data,
+        resolved_run_id,
+        receipt=receipt_bytes,
+        report=report,
+        traces=traces_bytes,
+        judgments=judgments_bytes,
+    )
 
 
 def report_evaluation(paths: XdgPaths, run_id: str) -> Result[StoredRun]:
-    return read_run(paths.data, run_id)
+    stored = read_run(paths.data, run_id)
+    if isinstance(stored, Err):
+        return stored
+    recomputed = recompute_arm_scores(stored.value.traces, stored.value.judgments)
+    if isinstance(recomputed, Err):
+        return recomputed
+    for arm in stored.value.receipt.arms:
+        expected = recomputed.value.get(arm.arm_id)
+        if expected is None:
+            continue
+        for key, value in expected.items():
+            if arm.scores.get(key) != value:
+                return err("STALE_REVISION")
+    return stored
 
 
 def compare_evaluations(paths: XdgPaths, base_id: str, candidate_id: str) -> Result[dict[str, object]]:

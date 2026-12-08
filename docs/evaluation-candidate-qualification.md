@@ -18,7 +18,9 @@ SBOM evidence and operator qualification. Missing evidence means **DEFERRED** or
 7. **Decision** — PASS, NO-GO or INSUFFICIENT EVIDENCE, recorded with a ruleset hash.
 
 `assess_candidate` in `src/knot_base/application/eval_admission.py` implements the pure
-status/decision gate used by tests.
+status/decision gate. `paired_bootstrap_delta` and `assess_quality` add the seeded
+topic-paired interval and sample/family gate; fewer than 30 paired questions or 10
+families returns `INSUFFICIENT EVIDENCE`, never `PASS`.
 
 ## Candidate inventory
 

@@ -133,7 +133,12 @@ eval_metrics.py` scores note and span ranking, served coverage, redundancy, answ
 outcomes and cost; `application/eval_compiler.py` scores exact compiler retention;
 `application/eval_safety.py` aggregates disposable refusal/recovery observations.
 `application/evaluation.py` assembles receipts; `bootstrap.py` remains the sole
-composition root for native arm runs and receipt publication. The `kb eval` edge can
-read and compare completed XDG runs but never receives a vault writer, approval gateway
-or network provider. Optional dense/tree/graph candidates remain `NOT TESTED` until
-separately admitted.
+composition root for native arm runs and receipt publication. Runs publish a
+source-text-free trace projection and the judgment projection beside the receipt, bind
+their hashes in the receipt and revalidate the bundle after execution. `baseline`,
+`hhkr` and `compiler` suites are distinct; only `native-baseline` is an admitted profile.
+The read-only compiler arm is an identity retention control, while real staged compiler
+and disposable review/apply gates remain test-qualified. The `kb eval` edge can read and
+compare completed XDG runs but never receives a vault writer, approval gateway or network
+provider. Optional dense/tree/graph candidates remain `NOT TESTED` until separately
+admitted.

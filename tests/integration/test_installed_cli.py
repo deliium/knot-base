@@ -105,6 +105,50 @@ def test_installed_wheel_is_clean_offline_and_uses_the_entry_point(tmp_path: Pat
     assert statuses["vault"] == "ok"
     assert file_hashes(vault) == before
 
+    installed_purelib = Path(
+        subprocess.run(
+            [str(python), "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    )
+    bundle = ROOT / "tests" / "fixtures" / "evaluation" / "v1"
+    bundle_before = file_hashes(bundle)
+    first_eval = run(
+        [str(kb), "eval", "run", "--bundle", str(bundle), "--subset", "smoke", "--suite", "baseline", "--json"],
+        cwd=scratch,
+        env=env,
+    )
+    assert first_eval.returncode == 0, first_eval.stderr
+    first_id = json.loads(first_eval.stdout)["result"]["run_id"]
+    second_eval = run(
+        [str(kb), "eval", "run", "--bundle", str(bundle), "--subset", "smoke", "--suite", "baseline", "--json"],
+        cwd=scratch,
+        env=env,
+    )
+    assert second_eval.returncode == 0, second_eval.stderr
+    second_id = json.loads(second_eval.stdout)["result"]["run_id"]
+    eval_report = run([str(kb), "eval", "report", first_id, "--format", "json"], cwd=scratch, env=env)
+    assert eval_report.returncode == 0, eval_report.stderr
+    receipt = json.loads(eval_report.stdout)["result"]
+    assert receipt["build"]["kind"] == "installed"
+    assert "traces" in receipt["checksums"]
+    package_root = installed_purelib / "knot_base"
+    material = [
+        (path.relative_to(package_root).as_posix(), hashlib.sha256(path.read_bytes()).hexdigest())
+        for path in sorted(package_root.rglob("*"))
+        if path.is_file() and "__pycache__" not in path.parts
+    ]
+    digest = hashlib.sha256(
+        json.dumps({"files": material}, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    assert receipt["build"]["package_digest"] == digest
+    compared = run([str(kb), "eval", "compare", first_id, second_id, "--format", "json"], cwd=scratch, env=env)
+    assert compared.returncode == 0, compared.stderr
+    assert json.loads(compared.stdout)["result"]["comparable"] is True
+    assert file_hashes(bundle) == bundle_before
+
     origin = (
         "import importlib.metadata, pathlib, sys\n"
         "import knot_base\n"

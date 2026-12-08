@@ -8,6 +8,7 @@ from knot_base.domain.evaluation import (
     EvidenceAlternative,
     EvidenceGroup,
     JudgmentV1,
+    RelationPath,
     RetrievalTraceV1,
     SpanLocator,
 )
@@ -53,6 +54,8 @@ def _trace(
     served: tuple[SpanLocator, ...] = (),
     abstained: bool = False,
     ranked_spans: tuple[SpanLocator, ...] = (),
+    answer_value: str | None = None,
+    note_hashes: tuple[tuple[str, str], ...] = (),
 ) -> RetrievalTraceV1:
     spans = ranked_spans or tuple(SpanLocator(note_id, 0, 15) for note_id in ranked)
     return RetrievalTraceV1(
@@ -63,6 +66,8 @@ def _trace(
         abstained=abstained,
         generation="g",
         revision="r",
+        answer_value=answer_value,
+        note_hashes=note_hashes,
     )
 
 
@@ -196,6 +201,73 @@ def test_cost_report_uses_same_workload_and_nulls_zero_correct() -> None:
     assert zero.correct_grounded == 0
     assert zero.cost_ms_per_correct.value is None
     assert zero.cost_ms_per_correct.status == "null_denominator"
+
+
+def test_incorrect_answer_with_full_evidence_is_distinct() -> None:
+    judgment = _judgment("q1", (NOTE_A,))
+    span = SpanLocator(NOTE_A, 0, 15)
+    trace = _trace("q1", (NOTE_A,), served=(span,), answer_value="wrong")
+    report = score_retrieval((judgment,), (trace,))
+    assert isinstance(report, Ok)
+    assert report.value.outcome_counts["incorrect_with_evidence"] == 1
+    assert report.value.answer_correctness.value == 0.0
+    assert report.value.answer_correctness.denominator == 1
+
+
+def test_correct_answer_and_citation_hash_are_scored() -> None:
+    judgment = _judgment("q1", (NOTE_A,))
+    span = SpanLocator(NOTE_A, 0, 15)
+    trace = _trace(
+        "q1",
+        (NOTE_A,),
+        served=(span,),
+        answer_value="value",
+        note_hashes=((NOTE_A, "0" * 64),),
+    )
+    report = score_retrieval((judgment,), (trace,))
+    assert isinstance(report, Ok)
+    assert report.value.outcome_counts["correct_grounded"] == 1
+    assert report.value.answer_correctness.value == 1.0
+    assert report.value.citation_correctness.value == 1.0
+
+    stale = _trace(
+        "q1",
+        (NOTE_A,),
+        served=(span,),
+        answer_value="value",
+        note_hashes=((NOTE_A, "1" * 64),),
+    )
+    stale_report = score_retrieval((judgment,), (stale,))
+    assert isinstance(stale_report, Ok)
+    assert stale_report.value.citation_correctness.value == 0.0
+
+
+def test_multi_hop_path_precision_and_recall() -> None:
+    judgment = JudgmentV1(
+        query_id="q1",
+        expected="answer",
+        atoms=(AnswerAtom("value"),),
+        evidence_groups=(
+            EvidenceGroup(
+                (
+                    EvidenceAlternative(NOTE_A, "note", f"{NOTE_A}.md", "0" * 64, 0, 10, 2),
+                    EvidenceAlternative(NOTE_B, "note", f"{NOTE_B}.md", "0" * 64, 0, 10, 2),
+                )
+            ),
+        ),
+        relation_paths=(RelationPath(("rel",), (NOTE_A, NOTE_B)),),
+    )
+    complete = _trace("q1", (NOTE_A, NOTE_B), served=(SpanLocator(NOTE_A, 0, 15), SpanLocator(NOTE_B, 0, 15)))
+    report = score_retrieval((judgment,), (complete,))
+    assert isinstance(report, Ok)
+    assert report.value.path_recall.value == 1.0
+    assert report.value.path_precision.value == 1.0
+
+    partial = _trace("q1", (NOTE_A,), served=(SpanLocator(NOTE_A, 0, 15),))
+    partial_report = score_retrieval((judgment,), (partial,))
+    assert isinstance(partial_report, Ok)
+    assert partial_report.value.path_recall.value == 0.0
+    assert partial_report.value.path_precision.value == 0.0
 
 
 def test_xdg_paths_helper_is_importable() -> None:

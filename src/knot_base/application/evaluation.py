@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import importlib.metadata
+import json
 import os
 import platform
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,9 +17,11 @@ from knot_base.domain.evaluation import (
     JudgmentV1,
     RetrievalScoreReport,
     canonical_json_bytes,
+    judgment_from_dict,
     sha256_hex,
+    trace_from_dict,
 )
-from knot_base.domain.results import Err
+from knot_base.domain.results import Err, Result, err, ok
 
 _DISTRIBUTION = "knot-base"
 
@@ -26,8 +30,16 @@ def _package_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
+def _repository_root() -> Path | None:
+    candidate = Path(__file__).resolve().parents[3]
+    return candidate if (candidate / ".git").exists() else None
+
+
 def _git_head() -> str:
-    git_dir = Path(__file__).resolve().parents[3] / ".git"
+    root = _repository_root()
+    if root is None:
+        return "0" * 40
+    git_dir = root / ".git"
     try:
         head = (git_dir / "HEAD").read_text(encoding="utf-8").strip()
         if head.startswith("ref: "):
@@ -38,11 +50,28 @@ def _git_head() -> str:
         return "0" * 40
 
 
+def _git_dirty() -> bool:
+    root = _repository_root()
+    if root is None:
+        return False
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return bool(result.stdout.strip())
+
+
 def build_identity() -> BuildIdentityV1:
     root = _package_root()
     material: list[tuple[str, str]] = []
     for path in sorted(root.rglob("*")):
-        if path.is_file() and "__pycache__" not in path.parts and path.suffix in {".py", ".json"}:
+        if path.is_file() and "__pycache__" not in path.parts:
             material.append((path.relative_to(root).as_posix(), sha256_hex(path.read_bytes())))
     digest = sha256_hex(canonical_json_bytes({"files": material}))
     try:
@@ -50,7 +79,13 @@ def build_identity() -> BuildIdentityV1:
     except importlib.metadata.PackageNotFoundError:
         version = "0.0.0"
     kind = "installed" if "site-packages" in root.parts else "source"
-    return BuildIdentityV1(kind=kind, version=version, git_head=_git_head(), package_digest=digest, dirty=False)
+    return BuildIdentityV1(
+        kind=kind,
+        version=version,
+        git_head="0" * 40 if kind == "installed" else _git_head(),
+        package_digest=digest,
+        dirty=False if kind == "installed" else _git_dirty(),
+    )
 
 
 def hardware() -> dict[str, str]:
@@ -63,14 +98,20 @@ def hardware() -> dict[str, str]:
     }
 
 
-def settings_digest(subset: str, suite: str) -> str:
+def settings_digest(subset: str, suite: str, profile: str = "native-baseline") -> str:
     payload = {
         "subset": subset,
         "suite": suite,
+        "profile": profile,
+        "metrics_version": 1,
         "k": [1, 5, 10],
         "limit": 10,
         "dense": "off",
         "network": "offline",
+        "tokenizer": "native-search-tokens-v1",
+        "seed": 0,
+        "budget": {"context_tokens": 1024, "context_bytes": 8192},
+        "arms": ["native-lexical", "native-lexical-graph", "native-l0", "native-l1"],
     }
     return sha256_hex(canonical_json_bytes(payload))
 
@@ -88,7 +129,36 @@ def _arm_scores(report: RetrievalScoreReport) -> dict[str, float | None]:
         "ndcg_10": report.ndcg_10.value,
         "span_coverage": report.span_coverage.value,
         "span_redundancy": report.span_redundancy.value,
+        "citation_correctness": report.citation_correctness.value,
+        "answer_correctness": report.answer_correctness.value,
+        "path_recall": report.path_recall.value,
+        "path_precision": report.path_precision.value,
     }
+
+
+def recompute_arm_scores(
+    traces_bytes: bytes,
+    judgments_bytes: bytes,
+) -> Result[dict[str, dict[str, float | None]]]:
+    """Recompute arm scores from the stored source-text-free projections."""
+
+    try:
+        traces_payload = json.loads(traces_bytes.decode("utf-8"))
+        judgments_payload = json.loads(judgments_bytes.decode("utf-8"))
+        judgments = tuple(judgment_from_dict(item) for item in judgments_payload.get("judgments", []))
+        computed: dict[str, dict[str, float | None]] = {}
+        for arm in traces_payload.get("arms", []):
+            arm_id = arm.get("arm_id")
+            if not isinstance(arm_id, str):
+                return err("INVALID_ARGUMENT")
+            traces = tuple(trace_from_dict(item) for item in arm.get("traces", []))
+            report = score_retrieval(judgments, traces)
+            if isinstance(report, Err):
+                return report
+            computed[arm_id] = _arm_scores(report.value)
+        return ok(computed)
+    except (UnicodeDecodeError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
+        return err("INVALID_ARGUMENT")
 
 
 def arm_result(study: NativeStudy, judgments: tuple[JudgmentV1, ...]) -> ArmResultV1:
@@ -101,6 +171,11 @@ def arm_result(study: NativeStudy, judgments: tuple[JudgmentV1, ...]) -> ArmResu
         elapsed_ms=study.elapsed_ms,
         query_latency_ms=study.query_latency_ms,
         index_bytes=study.index_bytes,
+        first_query_ms=study.first_query_ms,
+        index_elapsed_ms=study.index_elapsed_ms,
+        peak_rss_bytes=study.peak_rss_bytes,
+        repeat_mismatches=study.repeat_mismatches,
+        warm_latency_ms=study.warm_latency_ms or None,
     )
     return ArmResultV1(
         arm_id=study.arm.arm_id,
@@ -111,8 +186,12 @@ def arm_result(study: NativeStudy, judgments: tuple[JudgmentV1, ...]) -> ArmResu
             "elapsed_ms": float(cost.elapsed_ms),
             "p50_latency_ms": float(cost.p50_latency_ms),
             "p95_latency_ms": float(cost.p95_latency_ms),
+            "first_query_ms": float(cost.first_query_ms),
+            "index_elapsed_ms": float(cost.index_elapsed_ms),
             "index_bytes": float(cost.index_bytes),
+            "peak_rss_bytes": float(cost.peak_rss_bytes),
             "tokens": float(cost.context_tokens),
+            "repeat_mismatches": float(cost.repeat_mismatches),
             "cost_ms_per_correct": cost.cost_ms_per_correct.value,
             "tokens_per_correct": cost.tokens_per_correct.value,
         },
@@ -130,6 +209,9 @@ def assemble_receipt(
     public_sha256: str,
     judgment_sha256: str,
     arms: tuple[ArmResultV1, ...],
+    checksums: dict[str, str] | None = None,
+    outcome: str = "PASS",
+    profile: str = "native-baseline",
 ) -> tuple[RunReceiptV1, bytes, bytes]:
     receipt = RunReceiptV1(
         schema_version=1,
@@ -142,16 +224,23 @@ def assemble_receipt(
         public_sha256=public_sha256,
         judgment_sha256=judgment_sha256,
         build=build_identity(),
-        settings_digest=settings_digest(subset, suite),
+        settings_digest=settings_digest(subset, suite, profile),
         hardware=hardware(),
         network="offline",
         arms=arms,
-        outcome="PASS",
-        checksums={},
+        outcome=outcome,
+        checksums=dict(checksums or {}),
     )
     report = markdown_report(receipt).encode("utf-8")
-    receipt = replace(receipt, checksums={"report": sha256_hex(report)})
+    receipt = replace(receipt, checksums={**receipt.checksums, "report": sha256_hex(report)})
     return receipt, encode_receipt(receipt), report
 
 
-__all__ = ["arm_result", "assemble_receipt", "build_identity", "hardware", "settings_digest"]
+__all__ = [
+    "arm_result",
+    "assemble_receipt",
+    "build_identity",
+    "hardware",
+    "recompute_arm_scores",
+    "settings_digest",
+]

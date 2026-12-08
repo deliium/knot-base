@@ -30,18 +30,28 @@ class StoredRun:
     receipt: RunReceiptV1
     receipt_bytes: bytes
     report_markdown: bytes
+    traces: bytes
+    judgments: bytes
 
 
 def new_run_id() -> str:
     return str(uuid.uuid4())
 
 
-def publish_run(data_root: Path, run_id: str, *, receipt: bytes, report: bytes) -> Result[StoredRun]:
+def publish_run(
+    data_root: Path,
+    run_id: str,
+    *,
+    receipt: bytes,
+    report: bytes,
+    traces: bytes,
+    judgments: bytes,
+) -> Result[StoredRun]:
     try:
         store = DerivedStore(data_root)
     except (ValueError, OSError):
         return err("UNSAFE_PATH")
-    payloads = {"run": receipt, "report": report}
+    payloads = {"run": receipt, "report": report, "traces": traces, "judgments": judgments}
     try:
         with store.advisory_lock(_key(run_id, "lock")):
             existing = store.read_bytes(_key(run_id, "manifest"), 1024 * 1024)
@@ -76,7 +86,7 @@ def read_run(data_root: Path, run_id: str) -> Result[StoredRun]:
     if not isinstance(files, dict):
         return err("IO_FAILURE")
     payloads: dict[str, bytes] = {}
-    for name in ("run", "report"):
+    for name in ("run", "report", "traces", "judgments"):
         hashed = files.get(name)
         if not isinstance(hashed, str):
             return err("IO_FAILURE")
@@ -93,12 +103,18 @@ def read_run(data_root: Path, run_id: str) -> Result[StoredRun]:
         return err("INVALID_ARGUMENT")
     if receipt.run_id != run_id:
         return err("INVALID_ARGUMENT")
+    for name in ("traces", "judgments"):
+        expected = receipt.checksums.get(name)
+        if expected is not None and sha256_hex(payloads[name]) != expected:
+            return err("STALE_REVISION")
     return ok(
         StoredRun(
             run_id=run_id,
             receipt=receipt,
             receipt_bytes=payloads["run"],
             report_markdown=payloads["report"],
+            traces=payloads["traces"],
+            judgments=payloads["judgments"],
         )
     )
 

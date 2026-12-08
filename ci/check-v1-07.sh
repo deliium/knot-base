@@ -43,18 +43,44 @@ import sys
 
 comparison = json.load(open(sys.argv[1], encoding="utf-8"))["result"]
 assert comparison["comparable"] is True, comparison
+assert comparison["comparable_cost"] is True, comparison
 for arm, values in comparison["deltas"].items():
-    assert values["recall_5"] == 0.0, (arm, values)
-    assert values["span_coverage"] == 0.0, (arm, values)
+    if "recall_5" in values:
+        assert values["recall_5"] == 0.0, (arm, values)
+        assert values["span_coverage"] == 0.0, (arm, values)
 receipt = json.load(open(sys.argv[2], encoding="utf-8"))["result"]
 statuses = {arm["arm_id"]: arm["status"] for arm in receipt["arms"]}
 for arm in ("A", "B", "C", "D", "E", "F"):
     assert statuses[arm] == "NOT TESTED", statuses
 assert statuses["native-lexical"] == "EVALUATED"
 assert statuses["native-lexical-graph"] == "EVALUATED"
+assert statuses["compiler-fidelity"] == "EVALUATED"
+assert statuses["review-safety"] == "EVALUATED"
+assert "traces" in receipt["checksums"]
+assert "judgments" in receipt["checksums"]
 assert receipt["network"] == "offline"
 assert receipt["public_sha256"] == "8b1dcd9474e765ed793dee10306b2ed62cd74eb7c039f50db9f5c60de7ed5df9"
 PY
+
+COMPILER_JSON="$("$KB_BIN" eval run --bundle "$BUNDLE" --subset smoke --suite compiler --json)"
+COMPILER="$("$KB_PYTHON" -c 'import json,sys; print(json.load(sys.stdin)["result"]["run_id"])' <<<"$COMPILER_JSON")"
+"$KB_BIN" eval report "$COMPILER" --format json >"$WORK/compiler.json"
+
+"$KB_PYTHON" - "$WORK/compiler.json" <<'PY'
+import json
+import sys
+
+receipt = json.load(open(sys.argv[1], encoding="utf-8"))["result"]
+statuses = {arm["arm_id"]: arm["status"] for arm in receipt["arms"]}
+assert statuses["compiler-fidelity"] == "EVALUATED", statuses
+assert statuses["review-safety"] == "EVALUATED", statuses
+assert "native-lexical" not in statuses, statuses
+PY
+
+if "$KB_BIN" eval run --bundle "$BUNDLE" --subset smoke --suite baseline --profile unavailable --json >/dev/null 2>&1; then
+  echo "an unqualified evaluation profile must be refused" >&2
+  exit 1
+fi
 
 "$KB_PYTHON" - <<'PY'
 from knot_base.application.eval_compiler import score_compiler

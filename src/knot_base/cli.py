@@ -450,6 +450,7 @@ def build_parser() -> argparse.ArgumentParser:
     eval_run.add_argument("--bundle", type=Path, required=True, metavar="ABSOLUTE_PATH")
     eval_run.add_argument("--subset", choices=["smoke", "medium"], default="smoke")
     eval_run.add_argument("--suite", choices=["baseline", "hhkr", "compiler"], default="baseline")
+    eval_run.add_argument("--profile", default="native-baseline", metavar="PROFILE_ID")
     eval_run.add_argument("--json", action="store_true")
     eval_run.add_argument("--verbose", action="store_true")
     eval_report = eval_sub.add_parser("report", help="render one complete evaluation run")
@@ -3478,6 +3479,7 @@ def _comparison_markdown(payload: dict[str, object]) -> str:
         f"- Base: `{payload.get('base_run')}`",
         f"- Candidate: `{payload.get('candidate_run')}`",
         f"- Comparable: {payload.get('comparable')}",
+        f"- Comparable cost: {payload.get('comparable_cost')}",
     ]
     mismatches = payload.get("mismatches")
     if isinstance(mismatches, list) and mismatches:
@@ -3510,6 +3512,7 @@ def _run_eval(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             corpus_id=args.corpus,
             subset=args.subset,
             suite=args.suite,
+            profile=args.profile,
         )
         if isinstance(run_result, Err):
             return _eval_error(run_result.error.code)

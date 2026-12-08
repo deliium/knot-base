@@ -1,6 +1,6 @@
 """Pure retrieval-study contracts and arm registry.
 
-Concrete wiring lives in ``knot_base.adapters.eval_retrieval`` so the application layer
+Concrete wiring lives in the ``bootstrap`` composition root so the application layer
 keeps its inward-only dependency direction.
 """
 
@@ -28,6 +28,11 @@ class NativeStudy:
     store_root: str = ""
     query_latency_ms: tuple[int, ...] = ()
     index_bytes: int = 0
+    first_query_ms: int = 0
+    index_elapsed_ms: int = 0
+    peak_rss_bytes: int = 0
+    repeat_mismatches: int = 0
+    warm_latency_ms: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -140,4 +140,56 @@ PY
 KB_WHEEL="$wheel" KB_PLATFORM="$platform" KB_WHEELHOUSE="$wheelhouse" KB_EXPECT_NETNS=1 \
   "$venv/bin/python" -m pytest -q "$root/tests/integration/test_installed_cli.py"
 
+eval_json=$("$venv/bin/kb" eval run --bundle "$root/tests/fixtures/evaluation/v1" \
+  --subset smoke --suite baseline --json)
+eval_id=$("$venv/bin/python" -c 'import json,sys; print(json.load(sys.stdin)["result"]["run_id"])' <<<"$eval_json")
+"$venv/bin/kb" eval report "$eval_id" --format json > "$dist/eval-report.json"
+
+"$venv/bin/python" - "$dist/eval-report.json" "$pkgdir" <<'PY'
+import hashlib
+import json
+import pathlib
+import sys
+
+receipt = json.load(open(sys.argv[1], encoding="utf-8"))["result"]
+root = pathlib.Path(sys.argv[2]).resolve()
+material = []
+for path in sorted(root.rglob("*")):
+    if path.is_file() and "__pycache__" not in path.parts:
+        material.append((path.relative_to(root).as_posix(), hashlib.sha256(path.read_bytes()).hexdigest()))
+payload = json.dumps(
+    {"files": material}, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+).encode("utf-8")
+digest = hashlib.sha256(payload).hexdigest()
+assert receipt["build"]["package_digest"] == digest, (receipt["build"]["package_digest"], digest)
+assert "traces" in receipt["checksums"] and "judgments" in receipt["checksums"]
+PY
+
+manifest_hash=$(sha256sum "$root/tests/fixtures/evaluation/v1/manifest.json" | cut -d' ' -f1)
+wheel_hash=$(sha256sum "$wheel" | cut -d' ' -f1)
+"$venv/bin/python" - "$dist/eval-evidence.json" "$manifest_hash" "$wheel_hash" "$dist/eval-report.json" <<'PY'
+import json
+import os
+import pathlib
+import sys
+
+receipt = json.load(open(sys.argv[4], encoding="utf-8"))["result"]
+evidence = {
+    "schema_version": 1,
+    "source_sha": os.environ.get("KB_SOURCE_SHA", ""),
+    "wheel_sha256": sys.argv[3],
+    "package_digest": receipt["build"]["package_digest"],
+    "corpus_manifest_sha256": sys.argv[2],
+    "run_id": receipt["run_id"],
+    "outcome": receipt["outcome"],
+}
+pathlib.Path(sys.argv[1]).write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+if not evidence["source_sha"]:
+    print("WARN [CI] KB_SOURCE_SHA is unset; evidence record has no source revision", file=sys.stderr)
+PY
+
+if [ -n "${KB_EVIDENCE_DIR:-}" ]; then
+  cp "$dist/eval-evidence.json" "$KB_EVIDENCE_DIR/eval-evidence.json"
+fi
+
 echo "OK [ci] offline Linux gate passed for $platform"

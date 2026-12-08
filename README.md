@@ -39,7 +39,7 @@ kb compile show    --proposal ID --version N [--vault ABSOLUTE_PATH] [--json] [-
 kb proposals stage|list|show|diff|approve|reject|apply ...
 kb apply --proposal ID --version N --digest SHA256 --vault ABSOLUTE_PATH
 kb recover --transaction ID (--status|--rollback|--finalize) --vault ABSOLUTE_PATH
-kb eval run --corpus kb-eval-v1 --bundle ABSOLUTE_PATH [--subset smoke|medium] [--suite baseline|hhkr|compiler] [--json]
+kb eval run --corpus kb-eval-v1 --bundle ABSOLUTE_PATH [--subset smoke|medium] [--suite baseline|hhkr|compiler] [--profile native-baseline] [--json]
 kb eval report RUN_ID [--format json|markdown]
 kb eval compare BASE_RUN_ID CANDIDATE_RUN_ID [--format json|markdown]
 ```

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 from pathlib import Path
 
 from knot_base.adapters.eval_corpus import (
@@ -9,6 +10,7 @@ from knot_base.adapters.eval_corpus import (
     load_corpus,
     load_judgments,
 )
+from knot_base.bootstrap import _revalidate_bundle
 from knot_base.domain.evaluation import CorpusFile, VerifiedCorpus, canonical_json_bytes, sha256_hex
 from knot_base.domain.identity import VaultRelativePath
 from knot_base.domain.results import Err, Ok
@@ -152,3 +154,22 @@ def test_hardlinked_corpus_file_is_rejected(tmp_path: Path) -> None:
     with open_root(root) as descriptor:
         hard = read_regular(descriptor, VaultRelativePath("hard.md"), limit=1024)
     assert isinstance(hard, Err) and hard.error.code == "UNSAFE_PATH"
+
+
+def test_post_run_revalidation_rejects_a_mutated_bundle(tmp_path: Path) -> None:
+    bundle = tmp_path / "bundle"
+    shutil.copytree(FIXTURE, bundle)
+    loaded = load_corpus(CORPUS_ID, bundle, "smoke")
+    assert isinstance(loaded, Ok)
+    verified = loaded.value
+    arguments = {
+        "expected_manifest": verified.manifest_sha256,
+        "expected_public": verified.public_sha256,
+        "expected_judgment": verified.judgment_sha256,
+    }
+    assert isinstance(_revalidate_bundle(bundle, CORPUS_ID, "smoke", **arguments), Ok)
+
+    note = next(iter(bundle.glob("vault/smoke/*.md")))
+    note.write_bytes(note.read_bytes() + b"\n")
+    stale = _revalidate_bundle(bundle, CORPUS_ID, "smoke", **arguments)
+    assert isinstance(stale, Err) and stale.error.code == "STALE_REVISION"

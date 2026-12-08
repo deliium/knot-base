@@ -1,6 +1,14 @@
 from __future__ import annotations
 
-from knot_base.application.eval_admission import CandidateRecord, assess_candidate
+import pytest
+
+from knot_base.application.eval_admission import (
+    CandidateRecord,
+    QualityEvidence,
+    assess_candidate,
+    assess_quality,
+    paired_bootstrap_delta,
+)
 
 
 def _record(**overrides: object) -> CandidateRecord:
@@ -41,3 +49,45 @@ def test_fully_qualified_and_measured_passes() -> None:
     assessment = assess_candidate(_record(measured=True))
     assert assessment.status == "EVALUATED"
     assert assessment.decision == "PASS"
+
+
+def test_paired_bootstrap_is_seeded_and_bounded() -> None:
+    base = (0.5,) * 40
+    candidate = (0.6,) * 40
+    first = paired_bootstrap_delta(base, candidate, seed=7, draws=200)
+    second = paired_bootstrap_delta(base, candidate, seed=7, draws=200)
+    assert first == second
+    assert first[0] == pytest.approx(0.1)
+    assert first[1] <= first[0] <= first[2]
+
+
+def test_quality_gate_requires_samples_and_a_positive_lower_bound() -> None:
+    insufficient = assess_quality(
+        QualityEvidence("grounded", (0.5,) * 10, (0.6,) * 10, families=tuple(str(i) for i in range(10)))
+    )
+    assert insufficient.decision == "INSUFFICIENT EVIDENCE"
+    assert "paired samples" in " ".join(insufficient.reasons)
+
+    passing = assess_quality(
+        QualityEvidence(
+            "grounded",
+            (0.5,) * 40,
+            (0.6,) * 40,
+            families=tuple(str(i) for i in range(40)),
+            min_samples=30,
+            min_families=10,
+        )
+    )
+    assert passing.decision == "PASS"
+    assert passing.delta_pp == pytest.approx(10.0)
+    assert passing.lower_pp > 0
+
+    regression = assess_quality(
+        QualityEvidence(
+            "grounded",
+            (0.6,) * 40,
+            (0.4,) * 40,
+            families=tuple(str(i) for i in range(40)),
+        )
+    )
+    assert regression.decision == "NO-GO"

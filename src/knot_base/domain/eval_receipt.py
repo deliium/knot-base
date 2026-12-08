@@ -206,6 +206,7 @@ def decode_receipt(payload: object) -> RunReceiptV1:
 
 def compare_receipts(base: RunReceiptV1, candidate: RunReceiptV1) -> dict[str, object]:
     mismatches: list[str] = []
+    cost_mismatches: list[str] = []
     if base.corpus_id != candidate.corpus_id:
         mismatches.append("corpus_id")
     if base.revision != candidate.revision:
@@ -218,6 +219,14 @@ def compare_receipts(base: RunReceiptV1, candidate: RunReceiptV1) -> dict[str, o
         mismatches.append("public_digest")
     if base.judgment_sha256 != candidate.judgment_sha256:
         mismatches.append("judgment_digest")
+    if base.settings_digest != candidate.settings_digest:
+        mismatches.append("settings_digest")
+    if base.network != candidate.network:
+        mismatches.append("network")
+    if base.build.kind != candidate.build.kind:
+        cost_mismatches.append("build_kind")
+    if base.hardware != candidate.hardware:
+        cost_mismatches.append("hardware")
     base_arms = {arm.arm_id: arm for arm in base.arms}
     candidate_arms = {arm.arm_id: arm for arm in candidate.arms}
     if set(base_arms) != set(candidate_arms):
@@ -227,7 +236,9 @@ def compare_receipts(base: RunReceiptV1, candidate: RunReceiptV1) -> dict[str, o
         return {
             "schema_version": COMPARISON_SCHEMA_VERSION,
             "comparable": False,
+            "comparable_cost": False,
             "mismatches": mismatches,
+            "cost_mismatches": cost_mismatches,
             "deltas": deltas,
             "base_run": base.run_id,
             "candidate_run": candidate.run_id,
@@ -247,7 +258,9 @@ def compare_receipts(base: RunReceiptV1, candidate: RunReceiptV1) -> dict[str, o
     return {
         "schema_version": COMPARISON_SCHEMA_VERSION,
         "comparable": not mismatches,
+        "comparable_cost": not mismatches and not cost_mismatches,
         "mismatches": mismatches,
+        "cost_mismatches": cost_mismatches,
         "deltas": deltas,
         "base_run": base.run_id,
         "candidate_run": candidate.run_id,
@@ -263,21 +276,36 @@ def markdown_report(receipt: RunReceiptV1) -> str:
         f"- Manifest: `{receipt.manifest_sha256}`",
         f"- Public digest: `{receipt.public_sha256}`",
         f"- Judgment digest: `{receipt.judgment_sha256}`",
-        f"- Build: {receipt.build.kind} `{receipt.build.version}` package `{receipt.build.package_digest}`",
+        f"- Settings digest: `{receipt.settings_digest}`",
+        "- Tokenizer/seed: `native-search-tokens-v1` / `0`",
+        f"- Build: {receipt.build.kind} `{receipt.build.version}` package `{receipt.build.package_digest}`"
+        f" git `{receipt.build.git_head}` dirty `{str(receipt.build.dirty).lower()}`",
         f"- Network: {receipt.network}",
         f"- Outcome: **{receipt.outcome}**",
         "",
-        "| Arm | Status | Recall@5 | nDCG@10 | Coverage | Cost ms/correct |",
-        "|---|---|---|---|---|---|",
+        "## Reproduction",
+        "",
+        "```bash",
+        f"kb eval run --corpus {receipt.corpus_id} --bundle ABSOLUTE_BUNDLE "
+        f"--subset {receipt.subset} --suite {receipt.suite} --json",
+        f"kb eval report {receipt.run_id} --format markdown",
+        "```",
+        "",
+        "Hardware: " + ", ".join(f"{key}={value}" for key, value in sorted(receipt.hardware.items())),
+        "",
+        "| Arm | Status | Recall@5 | nDCG@10 | Coverage | Citation | Path P | Cost ms/correct |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for arm in receipt.arms:
         lines.append(
-            "| {arm} | {status} | {recall} | {ndcg} | {coverage} | {cost} |".format(
+            "| {arm} | {status} | {recall} | {ndcg} | {coverage} | {citation} | {path} | {cost} |".format(
                 arm=arm.arm_id,
                 status=arm.status,
                 recall=_format(arm.scores.get("recall_5")),
                 ndcg=_format(arm.scores.get("ndcg_10")),
                 coverage=_format(arm.scores.get("span_coverage")),
+                citation=_format(arm.scores.get("citation_correctness")),
+                path=_format(arm.scores.get("path_precision")),
                 cost=_format(arm.cost.get("cost_ms_per_correct")),
             )
         )

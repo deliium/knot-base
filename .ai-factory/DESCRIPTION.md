@@ -36,8 +36,9 @@ over the same application services. There is no separate visual editor or web ap
 - **v1-06:** digest/revision-bound review, sole `ChangeApplier`, journaled apply,
   recovery and original retention.
 - **v1-07:** sealed synthetic evaluation corpus, isolated native lexical/graph study,
-  compiler byte-fidelity scoring, disposable safety qualification and versioned
-  `kb eval` receipts. Optional dense/candidate arms remain `NOT TESTED`.
+  distinct baseline/hhkr/compiler suites, source-text-free traces, compiler identity and
+  byte-fidelity scoring, disposable safety qualification and versioned `kb eval`
+  receipts. Optional dense/candidate arms remain `NOT TESTED`.
 
 ## Repository structure
 

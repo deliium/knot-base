@@ -42,6 +42,9 @@ def _observation(
     relations: tuple[tuple[str, str, str], ...] = ((NOTE, NOTE, "references"),),
     duplicates: int = 0,
     unsupported: int = 0,
+    review_edits: int = 0,
+    integrated_sources: int = 1,
+    elapsed_ms: int = 0,
 ) -> CompilerObservationV1:
     return CompilerObservationV1(
         case_id="case-1",
@@ -55,6 +58,9 @@ def _observation(
         relations=relations,
         introduced_duplicates=duplicates,
         unsupported_claims=unsupported,
+        human_review_edits=review_edits,
+        integrated_sources=integrated_sources,
+        elapsed_ms=elapsed_ms,
     )
 
 
@@ -149,3 +155,27 @@ def test_case_identity_mismatch_is_rejected() -> None:
     report = score_compiler(_judgment(), other)
     assert not isinstance(report, Ok)
     assert report.error.code == "INVALID_ARGUMENT"
+
+
+def test_relation_entity_precision_and_integration_cost_are_reported() -> None:
+    report = score_compiler(
+        _judgment(),
+        _observation(relations=((NOTE, NOTE, "references"),), review_edits=2, integrated_sources=2, elapsed_ms=40),
+    )
+    assert isinstance(report, Ok)
+    value = report.value
+    assert value.relation_precision.value == 1.0
+    assert value.relation_recall.value == 1.0
+    assert value.entity_precision.value == 1.0
+    assert value.entity_recall.value == 1.0
+    assert value.post_review_edits == 2
+    assert value.cost_per_integrated_source_ms.value == 20.0
+
+    false_link = score_compiler(
+        _judgment(),
+        _observation(relations=((NOTE, NOTE, "references"), (NOTE, NOTE, "cites"))),
+    )
+    assert isinstance(false_link, Ok)
+    assert false_link.value.false_links == 1
+    assert false_link.value.relation_precision.value == 0.5
+    assert false_link.value.relation_recall.value == 1.0

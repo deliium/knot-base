@@ -87,6 +87,13 @@ def score_compiler(
     matched_relations = expected_relations & observed_relations
     false_links = len(observed_relations - expected_relations)
     relation_precision = _ratio(len(matched_relations), len(observed_relations))
+    relation_recall = _ratio(len(matched_relations), len(expected_relations))
+    expected_entities = {endpoint for source, target, _kind in expected_relations for endpoint in (source, target)}
+    observed_entities = {endpoint for source, target, _kind in observed_relations for endpoint in (source, target)}
+    matched_entities = expected_entities & observed_entities
+    entity_precision = _ratio(len(matched_entities), len(observed_entities))
+    entity_recall = _ratio(len(matched_entities), len(expected_entities))
+    cost_per_integrated_source = _ratio(float(observation.elapsed_ms), float(observation.integrated_sources))
 
     action_matrix = dict(Counter(observation.actions))
     action_match = set(judgment.expected_actions) == set(observation.actions)
@@ -120,8 +127,13 @@ def score_compiler(
             duplicates_allowed=judgment.allowed_duplicates,
             false_links=false_links,
             relation_precision=relation_precision,
+            relation_recall=relation_recall,
+            entity_precision=entity_precision,
+            entity_recall=entity_recall,
             unsupported_claims=observation.unsupported_claims,
             falsified_literals=falsified,
+            post_review_edits=observation.human_review_edits,
+            cost_per_integrated_source_ms=cost_per_integrated_source,
         )
     )
 

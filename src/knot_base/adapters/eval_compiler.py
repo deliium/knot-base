@@ -7,11 +7,14 @@ import re
 
 from knot_base.domain.evaluation import (
     CompilerJudgmentV1,
+    CompilerObservationV1,
+    ObservedElement,
     ProtectedLiteral,
     RequiredSlice,
     VerifiedCorpus,
     sha256_hex,
 )
+from knot_base.domain.frontmatter import parse_frontmatter
 from knot_base.domain.results import Result, err, ok
 
 _ASSET_REF = re.compile(r"!\[\[([^\]|#]+)")
@@ -90,6 +93,47 @@ def _required_slices(note_id: str, raw: bytes, literals: tuple[str, ...]) -> tup
     return tuple(slices)
 
 
+def _note_id(raw: bytes) -> str | None:
+    parsed = parse_frontmatter(raw)
+    for entry in parsed.frontmatter.entries:
+        if entry.key == "id" and entry.kind == "scalar":
+            value = str(entry.scalar).strip()
+            return value or None
+    return None
+
+
+def build_identity_observation(
+    verified: VerifiedCorpus,
+    judgment: CompilerJudgmentV1,
+) -> CompilerObservationV1:
+    """Build a deterministic read-only identity control for one labelled case."""
+
+    for item in verified.public_files:
+        if item.role != "vault" or _note_id(item.data) != judgment.note_id:
+            continue
+        elements = tuple(
+            ObservedElement(
+                kind=required.kind,
+                note_id=required.note_id,
+                content_sha256=required.content_sha256,
+                disposition="active",
+                start_byte=required.start_byte,
+                end_byte=required.end_byte,
+            )
+            for required in judgment.required_slices
+        )
+        return CompilerObservationV1(
+            case_id=judgment.case_id,
+            snapshot_digest=sha256_hex(item.data),
+            actions=judgment.expected_actions,
+            elements=elements,
+            text_by_note=((judgment.note_id, item.data),),
+            assets=tuple((relative, digest, True) for relative, digest in judgment.expected_assets),
+            integrated_sources=1,
+        )
+    raise ValueError("compiler case note is absent from the admitted corpus")
+
+
 def load_compiler_judgments(verified: VerifiedCorpus) -> Result[tuple[CompilerJudgmentV1, ...]]:
     notes = _note_bytes(verified)
     asset_hashes = {item.relative_path: sha256_hex(item.data) for item in verified.public_files if item.role == "asset"}
@@ -163,4 +207,4 @@ def build_compiler_judgment(
     )
 
 
-__all__ = ["build_compiler_judgment", "load_compiler_judgments"]
+__all__ = ["build_compiler_judgment", "build_identity_observation", "load_compiler_judgments"]

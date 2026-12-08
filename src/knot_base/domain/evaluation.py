@@ -576,6 +576,11 @@ class RetrievalTraceV1:
     index_builds: int = 1
     context_tokens: int = 0
     elapsed_ms: int = 0
+    note_hashes: tuple[tuple[str, str], ...] = ()
+    answer_value: str | None = None
+    answer_unit: str = ""
+    answer_version: str = ""
+    served_paths: tuple[tuple[str, ...], ...] = ()
 
     def __post_init__(self) -> None:
         _require_text(self.query_id, field_name="trace query_id")
@@ -590,6 +595,16 @@ class RetrievalTraceV1:
                 NoteId.parse(note_id)
             except ValueError as exc:
                 raise ValueError("ranked notes must be canonical lowercase UUIDv4 values") from exc
+        for note_id, content_hash in self.note_hashes:
+            NoteId.parse(note_id)
+            _require_hash(content_hash, field_name="trace note hash")
+        if self.answer_value is not None and "\x00" in self.answer_value:
+            raise ValueError("trace answer values must not contain NUL")
+        if "\x00" in self.answer_unit or "\x00" in self.answer_version:
+            raise ValueError("trace answer qualifiers must not contain NUL")
+        for path in self.served_paths:
+            if not path or any(not component for component in path):
+                raise ValueError("served paths require nonempty components")
 
 
 @dataclass(frozen=True, slots=True)
@@ -622,6 +637,10 @@ class RetrievalScoreReport:
     ndcg_10: MetricResult
     span_coverage: MetricResult
     span_redundancy: MetricResult
+    citation_correctness: MetricResult
+    answer_correctness: MetricResult
+    path_recall: MetricResult
+    path_precision: MetricResult
     outcome_counts: dict[str, int]
     failed_queries: int = 0
 
@@ -670,7 +689,9 @@ __all__ = [
     "SubsetSpec",
     "VerifiedCorpus",
     "canonical_json_bytes",
+    "judgment_from_dict",
     "judgment_index",
+    "judgment_to_dict",
     "parse_judgments",
     "parse_manifest",
     "parse_queries",
@@ -678,6 +699,8 @@ __all__ = [
     "sha256_hex",
     "subset_digest",
     "subset_projection",
+    "trace_from_dict",
+    "trace_to_dict",
 ]
 
 
@@ -785,13 +808,22 @@ class CompilerObservationV1:
     relations: tuple[tuple[str, str, str], ...] = ()
     introduced_duplicates: int = 0
     unsupported_claims: int = 0
+    human_review_edits: int = 0
+    integrated_sources: int = 0
+    elapsed_ms: int = 0
 
     def __post_init__(self) -> None:
         _require_text(self.case_id, field_name="observation case_id")
         _require_hash(self.snapshot_digest, field_name="observation snapshot digest")
         if any(action not in COMPILER_ACTIONS for action in self.actions):
             raise ValueError("observation action is unsupported")
-        if self.introduced_duplicates < 0 or self.unsupported_claims < 0:
+        if (
+            self.introduced_duplicates < 0
+            or self.unsupported_claims < 0
+            or self.human_review_edits < 0
+            or self.integrated_sources < 0
+            or self.elapsed_ms < 0
+        ):
             raise ValueError("observation counters must be nonnegative")
         for note_id, _payload in self.text_by_note:
             NoteId.parse(note_id)
@@ -816,8 +848,13 @@ class CompilerScoreReport:
     duplicates_allowed: int
     false_links: int
     relation_precision: MetricResult
+    relation_recall: MetricResult
+    entity_precision: MetricResult
+    entity_recall: MetricResult
     unsupported_claims: int
     falsified_literals: int
+    post_review_edits: int
+    cost_per_integrated_source_ms: MetricResult
 
 
 SafetyDisposition = Literal["pass", "fail", "not_tested"]
@@ -871,3 +908,128 @@ class SafetySummaryV1:
     def __post_init__(self) -> None:
         if min(self.cases, self.passed, self.failed, self.not_tested) < 0:
             raise ValueError("safety counts must be nonnegative")
+
+
+def trace_to_dict(trace: RetrievalTraceV1) -> dict[str, object]:
+    """Serialize one trace as a safe, source-text-free projection."""
+
+    return {
+        "query_id": trace.query_id,
+        "ranked_notes": list(trace.ranked_notes),
+        "ranked_spans": [
+            {"note_id": span.note_id, "start_byte": span.start_byte, "end_byte": span.end_byte}
+            for span in trace.ranked_spans
+        ],
+        "served_spans": [
+            {"note_id": span.note_id, "start_byte": span.start_byte, "end_byte": span.end_byte}
+            for span in trace.served_spans
+        ],
+        "abstained": trace.abstained,
+        "generation": trace.generation,
+        "revision": trace.revision,
+        "diagnostics": list(trace.diagnostics),
+        "index_builds": trace.index_builds,
+        "context_tokens": trace.context_tokens,
+        "elapsed_ms": trace.elapsed_ms,
+        "note_hashes": [[note_id, content_hash] for note_id, content_hash in trace.note_hashes],
+        "answer_value": trace.answer_value,
+        "answer_unit": trace.answer_unit,
+        "answer_version": trace.answer_version,
+        "served_paths": [list(path) for path in trace.served_paths],
+    }
+
+
+def _spans_from(value: object, field_name: str) -> tuple[SpanLocator, ...]:
+    spans: list[SpanLocator] = []
+    for item in _require_sequence(value, field_name=field_name):
+        mapping = _require_mapping(item, field_name=field_name)
+        spans.append(
+            SpanLocator(
+                note_id=_require_text(mapping.get("note_id"), field_name="span note_id"),
+                start_byte=_require_int(mapping.get("start_byte"), field_name="span start_byte"),
+                end_byte=_require_int(mapping.get("end_byte"), field_name="span end_byte"),
+            )
+        )
+    return tuple(spans)
+
+
+def _hash_pairs_from(value: object, field_name: str) -> tuple[tuple[str, str], ...]:
+    pairs: list[tuple[str, str]] = []
+    for raw in _require_sequence(value, field_name=field_name):
+        pair = _require_sequence(raw, field_name=field_name)
+        if len(pair) != 2:
+            raise ValueError(f"{field_name} entries require two values")
+        pairs.append(
+            (
+                _require_text(pair[0], field_name=f"{field_name} id"),
+                _require_hash(pair[1], field_name=f"{field_name} hash"),
+            )
+        )
+    return tuple(pairs)
+
+
+def _paths_from(value: object, field_name: str) -> tuple[tuple[str, ...], ...]:
+    paths: list[tuple[str, ...]] = []
+    for raw in _require_sequence(value, field_name=field_name):
+        paths.append(
+            tuple(
+                _require_text(component, field_name=f"{field_name} component")
+                for component in _require_sequence(raw, field_name=field_name)
+            )
+        )
+    return tuple(paths)
+
+
+def trace_from_dict(payload: object) -> RetrievalTraceV1:
+    mapping = _require_mapping(payload, field_name="trace")
+    return RetrievalTraceV1(
+        query_id=_require_text(mapping.get("query_id"), field_name="trace query_id"),
+        ranked_notes=tuple(
+            _require_text(value, field_name="ranked note")
+            for value in _require_sequence(mapping.get("ranked_notes"), field_name="ranked_notes")
+        ),
+        ranked_spans=_spans_from(mapping.get("ranked_spans"), "ranked_spans"),
+        served_spans=_spans_from(mapping.get("served_spans"), "served_spans"),
+        abstained=bool(mapping.get("abstained", False)),
+        generation=_require_text(mapping.get("generation"), field_name="trace generation"),
+        revision=_require_text(mapping.get("revision"), field_name="trace revision"),
+        diagnostics=tuple(
+            _require_text(value, field_name="trace diagnostic")
+            for value in _require_sequence(mapping.get("diagnostics", []), field_name="trace diagnostics")
+        ),
+        index_builds=_require_int(mapping.get("index_builds"), field_name="trace index_builds", minimum=1),
+        context_tokens=_require_int(mapping.get("context_tokens"), field_name="trace context_tokens"),
+        elapsed_ms=_require_int(mapping.get("elapsed_ms"), field_name="trace elapsed_ms"),
+        note_hashes=_hash_pairs_from(mapping.get("note_hashes", []), "note_hashes"),
+        answer_value=(
+            None
+            if mapping.get("answer_value") is None
+            else _require_text(mapping.get("answer_value"), field_name="trace answer value")
+        ),
+        answer_unit=str(mapping.get("answer_unit", "")),
+        answer_version=str(mapping.get("answer_version", "")),
+        served_paths=_paths_from(mapping.get("served_paths", []), "served_paths"),
+    )
+
+
+def judgment_to_dict(judgment: JudgmentV1) -> dict[str, object]:
+    return {
+        "query_id": judgment.query_id,
+        "expected": judgment.expected,
+        "atoms": [{"value": atom.value, "unit": atom.unit, "version": atom.version} for atom in judgment.atoms],
+        "evidence_groups": [
+            {"alternatives": [alternative.to_dict() for alternative in group.alternatives]}
+            for group in judgment.evidence_groups
+        ],
+        "relation_paths": [
+            {"relation_ids": list(path.relation_ids), "endpoints": list(path.endpoints)}
+            for path in judgment.relation_paths
+        ],
+        "reason": judgment.reason,
+        "compiler_cases": list(judgment.compiler_cases),
+    }
+
+
+def judgment_from_dict(payload: object) -> JudgmentV1:
+    parsed = parse_judgments({"schema_version": EVALUATION_SCHEMA_VERSION, "judgments": [payload]})
+    return parsed[0]
