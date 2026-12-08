@@ -82,6 +82,65 @@ def test_conflict_detached_and_non_main_are_refused(tmp_path: Path) -> None:
         os.close(descriptor)
 
 
+def test_sparse_and_filter_configurations_are_refused(tmp_path: Path) -> None:
+    root = repo(tmp_path)
+    git(root, "config", "core.sparseCheckout", "true")
+    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        assert isinstance(probe_apply_git(root, descriptor), Err)
+    finally:
+        os.close(descriptor)
+    git(root, "config", "--unset", "core.sparseCheckout")
+    git(root, "config", "filter.external.clean", "cat")
+    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        assert isinstance(probe_apply_git(root, descriptor), Err)
+    finally:
+        os.close(descriptor)
+
+
+def test_index_and_pull_drift_are_visible(tmp_path: Path) -> None:
+    seed = repo(tmp_path)
+    bare = tmp_path / "origin.git"
+    git(tmp_path, "clone", "-q", "--bare", str(seed), str(bare))
+    checkout = tmp_path / "checkout"
+    git(tmp_path, "clone", "-q", str(bare), str(checkout))
+    git(checkout, "config", "user.name", "Test")
+    git(checkout, "config", "user.email", "t@example.test")
+    descriptor = os.open(checkout, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        first = probe_apply_git(checkout, descriptor)
+    finally:
+        os.close(descriptor)
+    assert isinstance(first, Ok)
+    (checkout / "staged.md").write_text("# staged\n", encoding="utf-8")
+    git(checkout, "add", "staged.md")
+    descriptor = os.open(checkout, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        second = probe_apply_git(checkout, descriptor)
+    finally:
+        os.close(descriptor)
+    assert isinstance(second, Ok)
+    assert first.value.index_digest != second.value.index_digest
+    git(checkout, "reset", "-q", "HEAD", "staged.md")
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(bare), str(other))
+    git(other, "config", "user.name", "Test")
+    git(other, "config", "user.email", "t@example.test")
+    (other / "remote.md").write_text("# remote\n", encoding="utf-8")
+    git(other, "add", "remote.md")
+    git(other, "commit", "-qm", "remote")
+    git(other, "push", "-q", "origin", "main")
+    git(checkout, "pull", "-q", "origin", "main")
+    descriptor = os.open(checkout, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        after_pull = probe_apply_git(checkout, descriptor)
+    finally:
+        os.close(descriptor)
+    assert isinstance(after_pull, Ok)
+    assert after_pull.value.head != first.value.head
+
+
 def test_operation_marker_blocks(tmp_path: Path) -> None:
     root = repo(tmp_path)
     git_dir = Path(git(root, "rev-parse", "--absolute-git-dir"))

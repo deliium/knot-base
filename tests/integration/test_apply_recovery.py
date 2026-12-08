@@ -9,7 +9,7 @@ from knot_base.adapters.change_applier import VaultChangeApplier
 from knot_base.adapters.derived_store import DerivedStore
 from knot_base.domain.changes import ApplyRequest, ProposalVersion, issue_permit
 from knot_base.domain.identity import ContentHash, VaultRelativePath
-from knot_base.domain.results import Err, Ok
+from knot_base.domain.results import Err, Error, Ok
 from knot_base.domain.reviewed_changes import review_digest, review_scope
 from knot_base.domain.transactions import TxnEvent, TxnManifest, TxnStep
 
@@ -83,6 +83,69 @@ def test_foreign_approval_never_writes(tmp_path: Path) -> None:
     assert isinstance(result, Err)
     assert (vault / "notes/a.md").read_bytes() == original
     assert not (vault / ".kb-txn").exists()
+
+
+def test_concurrent_edit_is_not_overwritten(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    fixture = build_fixture()
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    _materialize(vault, fixture.files, fixture.blobs)
+    applier, journal = _applier(tmp_path, vault, fixture.blobs)
+    original = journal.append_event
+    foreign = b"---\nid: 11111111-1111-4111-8111-111111111111\n---\nforeign\n"
+
+    def tamper(transaction_id, sequence, event):  # type: ignore[no-untyped-def]
+        if event.kind == "STEP_INTENT" and event.ordinal == 0:
+            (vault / "notes/a.md").write_bytes(foreign)
+        return original(transaction_id, sequence, event)
+
+    monkeypatch.setattr(journal, "append_event", tamper)
+    result = applier.apply_reviewed(fixture.change(), _permit(fixture.change()))
+    assert isinstance(result, Err)
+    assert (vault / "notes/a.md").read_bytes() == foreign
+    assert not (vault / "notes/b.md").exists()
+
+
+def test_disk_failure_before_effects_preserves_files(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    fixture = build_fixture()
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    _materialize(vault, fixture.files, fixture.blobs)
+    applier, _journal = _applier(tmp_path, vault, fixture.blobs)
+    original = (vault / "notes/a.md").read_bytes()
+
+    from knot_base.adapters import change_applier as applier_module
+
+    real = applier_module.write_noreplace
+    calls = {"count": 0}
+
+    def fail_once(*args, **kwargs):  # type: ignore[no-untyped-def]
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return Err(Error("IO_FAILURE"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(applier_module, "write_noreplace", fail_once)
+    result = applier.apply_reviewed(fixture.change(), _permit(fixture.change()))
+    assert isinstance(result, Err)
+    recovered = applier.recover("txn-test", "rollback")
+    assert isinstance(recovered, Ok), recovered
+    assert (vault / "notes/a.md").read_bytes() == original
+    assert not (vault / "notes/b.md").exists()
+
+
+def test_foreign_scratch_blocks(tmp_path: Path) -> None:
+    fixture = build_fixture()
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    _materialize(vault, fixture.files, fixture.blobs)
+    (vault / ".kb-txn").mkdir()
+    (vault / ".kb-txn" / "foreign").write_bytes(b"do not adopt")
+    applier, _journal = _applier(tmp_path, vault, fixture.blobs)
+    result = applier.apply_reviewed(fixture.change(), _permit(fixture.change()))
+    assert isinstance(result, Err)
+    assert (vault / ".kb-txn" / "foreign").read_bytes() == b"do not adopt"
+    assert (vault / "notes/a.md").read_bytes() == fixture.files["notes/a.md"]
 
 
 def test_interrupted_step_is_restored_by_rollback(tmp_path: Path) -> None:

@@ -36,6 +36,62 @@ def test_any_binding_drift_blocks_before_effects() -> None:
     assert isinstance(validate_proposal(drifted, fixture.session()), Err)
 
 
+def test_new_broken_links_and_lost_rich_content_require_acknowledgement() -> None:
+    from tests.review_support import blob_for, note_effect
+
+    from knot_base.domain.identity import VaultRelativePath
+    from knot_base.domain.reviewed_changes import make_operation
+
+    fixture = build_fixture()
+    note_a = NoteId.parse("11111111-1111-4111-8111-111111111111")
+    broken = b"---\nid: 11111111-1111-4111-8111-111111111111\n---\n[[does-not-exist]]\n"
+    blob = blob_for(broken)
+    operation = make_operation(
+        "operator:fixture",
+        ordinal=0,
+        kind="EDIT",
+        artifact="note",
+        target=VaultRelativePath("notes/a.md"),
+        before=note_effect("notes/a.md", note_a, fixture.files["notes/a.md"]),
+        after=note_effect("notes/a.md", note_a, broken),
+        blob=blob,
+        note_id=note_a,
+    )
+    updated = dataclasses.replace(
+        fixture,
+        operations=(operation,),
+        blobs={**fixture.blobs, str(blob.key): broken},
+        session_paths=(VaultRelativePath("notes/a.md"), VaultRelativePath("notes/other.md")),
+    )
+    validated = validate_proposal(updated.change(), updated.session())
+    assert isinstance(validated, Ok)
+    assert any(ack.startswith("link:notes/a.md:") for ack in validated.value.acknowledgements)
+
+    rich_before = b"---\nid: 22222222-2222-4222-8222-222222222222\n---\n| A | B |\n|---|---|\n"
+    rich_after = b"---\nid: 22222222-2222-4222-8222-222222222222\n---\nno table\n"
+    rich_blob = blob_for(rich_after)
+    rich_op = make_operation(
+        "operator:fixture",
+        ordinal=0,
+        kind="EDIT",
+        artifact="note",
+        target=VaultRelativePath("notes/rich.md"),
+        before=note_effect("notes/rich.md", NoteId.parse("22222222-2222-4222-8222-222222222222"), rich_before),
+        after=note_effect("notes/rich.md", NoteId.parse("22222222-2222-4222-8222-222222222222"), rich_after),
+        blob=rich_blob,
+        note_id=NoteId.parse("22222222-2222-4222-8222-222222222222"),
+    )
+    rich_fixture = dataclasses.replace(
+        fixture,
+        files={**fixture.files, "notes/rich.md": rich_before},
+        blobs={**fixture.blobs, str(rich_blob.key): rich_after},
+        operations=(rich_op,),
+    )
+    rich_validated = validate_proposal(rich_fixture.change(), rich_fixture.session())
+    assert isinstance(rich_validated, Ok)
+    assert "rich:table:missing" in rich_validated.value.acknowledgements
+
+
 def test_changed_attachment_hash_blocks() -> None:
     fixture = build_fixture()
     asset = FileEffect(

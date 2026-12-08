@@ -14,7 +14,13 @@ from knot_base.domain.changes import ApplyPermit, ApplyReceipt, revision_digest
 from knot_base.domain.identity import ContentHash, Revision, VaultRelativePath
 from knot_base.domain.records import BlobRef
 from knot_base.domain.results import Err, Ok, Result, err, ok
-from knot_base.domain.reviewed_changes import ReviewedChangeSet, ReviewedOperation, review_digest, review_scope
+from knot_base.domain.reviewed_changes import (
+    FileEffect,
+    ReviewedChangeSet,
+    ReviewedOperation,
+    review_digest,
+    review_scope,
+)
 from knot_base.domain.transactions import (
     RecoveryStatus,
     TxnEvent,
@@ -166,7 +172,17 @@ class VaultChangeApplier:
         begun = self._journal.begin(manifest)
         if isinstance(begun, Err):
             return begun
+        for ordinal, content in postimages.items():
+            scratch = self._journal.stage_scratch_postimage(transaction_id, ordinal, content)
+            if isinstance(scratch, Err):
+                self._abort_no_effect(manifest)
+                return scratch
         return ok(manifest)
+
+    def _abort_no_effect(self, manifest: TxnManifest) -> None:
+        event = TxnEvent(1, "ABORTED_NO_EFFECT")
+        self._journal.append_event(manifest.transaction_id, 1, event)
+        _cleanup_marker(self._root, manifest.transaction_id)
 
     def _read_live(self, path: VaultRelativePath) -> Result[bytes]:
         try:
@@ -211,6 +227,9 @@ class VaultChangeApplier:
                 return postimage
             return self._write_new(root_fd, operation.target, postimage.value)
         if operation.kind in {"EDIT", "RELINK"}:
+            checked = self._verify_current(operation.target, operation.before)
+            if isinstance(checked, Err):
+                return checked
             quarantined = self._quarantine(root_fd, operation.target, manifest.transaction_id, operation.ordinal)
             if isinstance(quarantined, Err):
                 return quarantined
@@ -220,6 +239,9 @@ class VaultChangeApplier:
             return self._write_new(root_fd, operation.target, postimage.value)
         if operation.kind in {"MOVE", "ARCHIVE"}:
             assert operation.source_path is not None
+            checked = self._verify_current(operation.source_path, operation.before)
+            if isinstance(checked, Err):
+                return checked
             postimage = self._postimage(manifest, operation)
             if isinstance(postimage, Err):
                 return postimage
@@ -228,10 +250,29 @@ class VaultChangeApplier:
                 return written
             return self._quarantine(root_fd, operation.source_path, manifest.transaction_id, operation.ordinal)
         if operation.kind == "DELETE":
+            checked = self._verify_current(operation.target, operation.before)
+            if isinstance(checked, Err):
+                return checked
             return self._quarantine(root_fd, operation.target, manifest.transaction_id, operation.ordinal)
         return err("INVALID_ARGUMENT")
 
+    def _verify_current(self, path: VaultRelativePath, before: FileEffect | None) -> Result[None]:
+        if before is None:
+            return err("INVALID_ARGUMENT")
+        expected = before.content_hash
+        current = self._read_live(path)
+        if isinstance(current, Err):
+            return current
+        if ContentHash.of_bytes(current.value) != expected:
+            return err("STALE_REVISION")
+        return ok(None)
+
     def _postimage(self, manifest: TxnManifest, operation: ReviewedOperation) -> Result[bytes]:
+        scratch = self._journal.read_scratch_postimage(manifest.transaction_id, operation.ordinal, _MAX_FILE)
+        if isinstance(scratch, Err):
+            return scratch
+        if scratch.value is not None:
+            return ok(scratch.value)
         staged = self._journal.read_postimage(manifest.transaction_id, operation.ordinal, _MAX_FILE)
         if isinstance(staged, Err):
             return staged
@@ -463,6 +504,24 @@ def _cleanup_marker(root: Path, transaction_id: str) -> None:
         try:
             marker = read_at(marker_fd, "marker", limit=4096)
             if isinstance(marker, Ok) and transaction_id.encode("ascii") in marker.value:
+                staging = open_subdirectory(marker_fd, "staging")
+                if isinstance(staging, Ok):
+                    try:
+                        owned = open_subdirectory(staging.value, transaction_id)
+                        if isinstance(owned, Ok):
+                            try:
+                                for entry in os.scandir(owned.value):
+                                    if entry.is_file(follow_symlinks=False):
+                                        with contextlib.suppress(OSError):
+                                            os.unlink(entry.name, dir_fd=owned.value)
+                            finally:
+                                os.close(owned.value)
+                            with contextlib.suppress(OSError):
+                                os.rmdir(transaction_id, dir_fd=staging.value)
+                    finally:
+                        os.close(staging.value)
+                with contextlib.suppress(OSError):
+                    os.rmdir("staging", dir_fd=marker_fd)
                 quarantine = open_subdirectory(marker_fd, "quarantine")
                 if isinstance(quarantine, Ok):
                     try:

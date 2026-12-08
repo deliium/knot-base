@@ -2845,6 +2845,7 @@ def _live_session_for(
             read_blob=read_blob,
             note_ids=_note_ids(root, inventory),
             status=status,
+            paths=tuple(entry.path for entry in inventory.entries) if isinstance(inventory, VaultInventory) else (),
         )
     )
 

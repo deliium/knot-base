@@ -21,7 +21,13 @@ from knot_base.domain.transactions import (
     state_from_events,
 )
 from knot_base.ports import DerivedArtifactStore
-from knot_base.runtime.transaction_fs import fsync_directory, write_noreplace
+from knot_base.runtime.transaction_fs import (
+    ensure_directory,
+    fsync_directory,
+    open_subdirectory,
+    read_at,
+    write_noreplace,
+)
 from knot_base.runtime.vault_coordination import RESERVED_SCRATCH
 
 MAX_TXN_RECORD_BYTES = 256 * 1024
@@ -182,9 +188,11 @@ class ApplyJournal:
         except OSError:
             return err("UNSAFE_PATH")
         try:
+            created = True
             try:
                 os.mkdir(RESERVED_SCRATCH, 0o700, dir_fd=root_fd)
             except FileExistsError:
+                created = False
                 try:
                     metadata = os.stat(RESERVED_SCRATCH, dir_fd=root_fd, follow_symlinks=False)
                 except OSError:
@@ -207,6 +215,8 @@ class ApplyJournal:
                     if existing.value != payload:
                         return err("DESTINATION_CONFLICT")
                     return ok(None)
+                if not created:
+                    return err("RECOVERY_REQUIRED")
                 written = write_noreplace(marker_fd, "marker", payload)
                 if isinstance(written, Err):
                     return written
@@ -247,6 +257,58 @@ class ApplyJournal:
 
     def stage_preimage(self, transaction_id: str, ordinal: int, content: bytes) -> Result[None]:
         return self._store.write_bytes(_preimage_key(transaction_id, ordinal), content)
+
+    def stage_scratch_postimage(self, transaction_id: str, ordinal: int, content: bytes) -> Result[None]:
+        try:
+            root_fd = os.open(self._vault_root, _DICT_FLAGS)
+        except OSError:
+            return err("UNSAFE_PATH")
+        try:
+            scratch = open_subdirectory(root_fd, RESERVED_SCRATCH)
+            if isinstance(scratch, Err):
+                return scratch
+            current = scratch.value
+            try:
+                for part in ("staging", transaction_id):
+                    created = ensure_directory(current, part)
+                    if isinstance(created, Err):
+                        return created
+                    opened = open_subdirectory(current, part)
+                    if isinstance(opened, Err):
+                        return opened
+                    os.close(current)
+                    current = opened.value
+                written = write_noreplace(current, f"{ordinal:08d}", content)
+                if isinstance(written, Err):
+                    return written
+                return fsync_directory(current)
+            finally:
+                os.close(current)
+        finally:
+            os.close(root_fd)
+
+    def read_scratch_postimage(self, transaction_id: str, ordinal: int, limit: int) -> Result[bytes | None]:
+        try:
+            root_fd = os.open(self._vault_root, _DICT_FLAGS)
+        except OSError:
+            return err("UNSAFE_PATH")
+        try:
+            scratch = open_subdirectory(root_fd, RESERVED_SCRATCH)
+            if isinstance(scratch, Err):
+                return ok(None) if scratch.error.code == "NOT_FOUND" else scratch
+            current = scratch.value
+            try:
+                for part in ("staging", transaction_id):
+                    opened = open_subdirectory(current, part)
+                    if isinstance(opened, Err):
+                        return ok(None) if opened.error.code == "NOT_FOUND" else opened
+                    os.close(current)
+                    current = opened.value
+                return read_at(current, f"{ordinal:08d}", limit=limit)
+            finally:
+                os.close(current)
+        finally:
+            os.close(root_fd)
 
     def stage_postimage(self, transaction_id: str, ordinal: int, content: bytes) -> Result[None]:
         return self._store.write_bytes(_postimage_key(transaction_id, ordinal), content)

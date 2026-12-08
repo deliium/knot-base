@@ -45,8 +45,10 @@ rejected, the child has a fresh digest and never inherits approval.
 ## Git and external editors
 
 Apply is main-only. The preflight refuses detached/unborn/non-main checkouts, active
-merge/rebase/sequencer states, unmerged stages, index/ref locks, unsupported worktree
-layouts and paths already changed by the transaction scope. Git is never modified: no
+merge/rebase/sequencer states, unmerged stages, index/ref locks, linked worktrees,
+submodules, sparse/split-index layouts, configured filters/drivers and paths already
+changed by the transaction scope; the index digest is compared before and after the
+observation. Git is never modified: no
 `add`, `commit`, `reset`, `clean`, `fetch`, `pull`, `push`, branch or worktree creation.
 
 POSIX multi-file rename is **not** atomic. Pause Obsidian, Git synchronisation and other
@@ -66,12 +68,18 @@ lock.
 - Rich content (tables, formulas, fenced code, diagrams, embeds, citations, backlinks) is
   preserved byte-for-byte or flagged for review. Conflict markers and malformed
   frontmatter block apply.
+- New unresolved links and lost protected constructs (tables, code, formulas, images,
+  callouts) become explicit approval acknowledgements; previously broken unrelated links
+  remain warnings.
 
 ## Reserved scratch and journal
 
 `.kb-txn` at the vault root is reserved. It is excluded from coherent inventories while
-active; any unexpected object at that name blocks preflight. Transaction data and
-preimages are stored under XDG state. A pending transaction blocks another apply.
+active; any unexpected object at that name, or an existing scratch directory without its
+own marker, blocks preflight. Transaction metadata, audit and preimages live under XDG
+state; postimages are copied into private same-device `.kb-txn/staging/<transaction>/`
+scratch before any canonical write, then removed only after a verified terminal record.
+A pending transaction blocks another apply.
 
 ```bash
 kb recover --transaction <id> --status    # read-only observation

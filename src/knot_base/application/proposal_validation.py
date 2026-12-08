@@ -7,6 +7,7 @@ that approval must name.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
@@ -41,6 +42,7 @@ class LiveVaultSession:
     read_blob: Callable[[BlobRef], Result[bytes]]
     note_ids: tuple[tuple[VaultRelativePath, NoteId], ...] = ()
     status: Callable[[VaultRelativePath], Result[Existence]] | None = None
+    paths: tuple[VaultRelativePath, ...] = ()
 
     def note_id_for(self, path: VaultRelativePath) -> NoteId | None:
         return next((note_id for candidate, note_id in self.note_ids if candidate == path), None)
@@ -97,6 +99,14 @@ def validate_proposal(change: ReviewedChangeSet, session: LiveVaultSession) -> R
     if duplicate is not None:
         return err("IDENTITY_CONFLICT")
     _collect_omissions(change, acknowledgements)
+    link_acknowledgements = _validate_links(change, session, postimages, preimages)
+    acknowledgements.update(link_acknowledgements)
+    if link_acknowledgements:
+        checks.append("links")
+    rich_acknowledgements = _validate_rich_content(change, postimages, preimages)
+    acknowledgements.update(rich_acknowledgements)
+    if rich_acknowledgements:
+        checks.append("rich-content")
     if change.origin_kind == "compiler":
         coverage = _validate_coverage(change, postimages)
         if isinstance(coverage, Err):
@@ -282,6 +292,118 @@ def _validate_coverage(change: ReviewedChangeSet, postimages: dict[str, bytes]) 
         else:
             return err("COVERAGE_BLOCKED")
     return ok(None)
+
+
+_LINK = re.compile(r"!?\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
+_MARKDOWN = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)")
+_SCHEME = ("http://", "https://", "ftp://", "obsidian://", "file://", "data:", "mailto:")
+_CODE_FENCE = re.compile(r"^```", re.MULTILINE)
+_FORMULA = re.compile(r"\$\$?[^$\n]+\$\$?")
+_IMAGE = re.compile(r"!\[\[[^\]]+\]\]|!\[[^\]]*\]\([^)]+\)")
+_CALLOUT = re.compile(r"^> \[!", re.MULTILINE)
+
+
+def _link_targets(raw: bytes) -> tuple[str, ...]:
+    text = raw.decode("utf-8", errors="replace")
+    targets: set[str] = set()
+    for match in (*_LINK.finditer(text), *_MARKDOWN.finditer(text)):
+        target = match.group(1).strip().split("#", 1)[0]
+        if not target or target.lower().startswith(_SCHEME):
+            continue
+        targets.add(target)
+    return tuple(sorted(targets))
+
+
+def _resolve_link(target: str, known: frozenset[str]) -> bool:
+    candidate = target.rstrip("/")
+    if candidate in known or candidate.casefold() in {item.casefold() for item in known}:
+        return True
+    name = candidate.rsplit("/", 1)[-1]
+    matches = [item for item in known if item.rsplit("/", 1)[-1] == name]
+    return len(matches) == 1
+
+
+def _note_postimages(
+    change: ReviewedChangeSet, postimages: dict[str, bytes]
+) -> tuple[tuple[VaultRelativePath, bytes], ...]:
+    notes: list[tuple[VaultRelativePath, bytes]] = []
+    for operation in change.operations:
+        if operation.after is not None and operation.after.artifact == "note":
+            content = postimages.get(str(operation.ordinal))
+            if content is not None:
+                notes.append((operation.after.path, content))
+    return tuple(notes)
+
+
+def _note_preimages(
+    change: ReviewedChangeSet, preimages: dict[str, bytes]
+) -> tuple[tuple[VaultRelativePath, bytes], ...]:
+    notes: list[tuple[VaultRelativePath, bytes]] = []
+    for operation in change.operations:
+        if operation.before is not None and operation.before.artifact == "note" and operation.kind != "DELETE":
+            content = preimages.get(str(operation.ordinal))
+            if content is not None:
+                notes.append((operation.before.path, content))
+    return tuple(notes)
+
+
+def _validate_links(
+    change: ReviewedChangeSet,
+    session: LiveVaultSession,
+    postimages: dict[str, bytes],
+    preimages: dict[str, bytes],
+) -> set[str]:
+    after_notes = _note_postimages(change, postimages)
+    before_notes = _note_preimages(change, preimages)
+    known = {path.value for path in session.paths}
+    known.update(path.value for path, _content in after_notes)
+    known.update(path.value for path, _content in before_notes)
+    if not known:
+        return set()
+    frozen = frozenset(known)
+    previously_broken: set[tuple[str, str]] = set()
+    for path, content in before_notes:
+        for target in _link_targets(content):
+            if not _resolve_link(target, frozen):
+                previously_broken.add((path.value, target))
+    acknowledgements: set[str] = set()
+    for path, content in after_notes:
+        for target in _link_targets(content):
+            if _resolve_link(target, frozen):
+                continue
+            if (path.value, target) in previously_broken:
+                continue
+            acknowledgements.add(f"link:{path.value}:{target}")
+    return acknowledgements
+
+
+def _rich_counts(raw: bytes) -> dict[str, int]:
+    text = raw.decode("utf-8", errors="replace")
+    lines = text.splitlines()
+    table_rows = sum(1 for line in lines if line.strip().startswith("|") and line.count("|") >= 2)
+    return {
+        "code": len(_CODE_FENCE.findall(text)) // 2,
+        "table": table_rows,
+        "formula": len(_FORMULA.findall(text)),
+        "image": len(_IMAGE.findall(text)),
+        "callout": len(_CALLOUT.findall(text)),
+    }
+
+
+def _validate_rich_content(
+    change: ReviewedChangeSet,
+    postimages: dict[str, bytes],
+    preimages: dict[str, bytes],
+) -> set[str]:
+    before: dict[str, int] = {}
+    after: dict[str, int] = {}
+    for _path, content in _note_preimages(change, preimages):
+        for kind, count in _rich_counts(content).items():
+            before[kind] = before.get(kind, 0) + count
+    for _path, content in _note_postimages(change, postimages):
+        for kind, count in _rich_counts(content).items():
+            after[kind] = after.get(kind, 0) + count
+    return {f"rich:{kind}:missing" for kind, count in before.items() if after.get(kind, 0) < count}
 
 
 __all__ = ["Existence", "LiveVaultSession", "ValidatedReview", "validate_proposal"]

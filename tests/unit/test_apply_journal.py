@@ -46,6 +46,9 @@ def test_journal_is_ordered_no_clobber_and_replayable(tmp_path: Path) -> None:
     assert isinstance(journal.stage_postimage(manifest.transaction_id, 0, b"after"), Ok)
     assert journal.read_preimage(manifest.transaction_id, 0, 64).value == b"before"  # type: ignore[union-attr]
     assert journal.read_postimage(manifest.transaction_id, 0, 64).value == b"after"  # type: ignore[union-attr]
+    assert isinstance(journal.stage_scratch_postimage(manifest.transaction_id, 0, b"after"), Ok)
+    assert journal.read_scratch_postimage(manifest.transaction_id, 0, 64).value == b"after"  # type: ignore[union-attr]
+    assert (vault / ".kb-txn" / "staging" / manifest.transaction_id / "00000000").read_bytes() == b"after"
     prepared = TxnEvent(1, "PREPARED", ordinal=0, op_id="op-0")
     assert isinstance(journal.append_event(manifest.transaction_id, 1, prepared), Ok)
     assert isinstance(journal.append_event(manifest.transaction_id, 1, prepared), Ok)

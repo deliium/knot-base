@@ -60,6 +60,7 @@ class Fixture:
     blobs: dict[str, bytes]
     note_ids: tuple[tuple[VaultRelativePath, NoteId], ...]
     operations: tuple[ReviewedOperation, ...]
+    session_paths: tuple[VaultRelativePath, ...] = ()
 
     def session(self) -> LiveVaultSession:
         def read(path: VaultRelativePath, limit: int) -> Result[bytes]:
@@ -86,6 +87,7 @@ class Fixture:
             read=read,
             read_blob=read_blob,
             note_ids=self.note_ids,
+            paths=self.session_paths or tuple(VaultRelativePath(path) for path in self.files),
         )
 
     def change(self, **overrides: object) -> ReviewedChangeSet:

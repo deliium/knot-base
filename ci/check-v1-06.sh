@@ -110,4 +110,9 @@ if [ "$REAPPLY" -eq 0 ]; then
   exit 1
 fi
 
+"$PY" -m pytest -q -p no:cacheprovider --basetemp="$WORK/pytest" \
+  "$ROOT/tests/integration/test_apply_recovery.py" "$ROOT/tests/unit/test_apply_git.py" \
+  >"$WORK/recovery-tests.out"
+grep -q "passed" "$WORK/recovery-tests.out"
+
 echo "v1-06 offline demonstration: OK"

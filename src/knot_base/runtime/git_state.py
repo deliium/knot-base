@@ -159,6 +159,37 @@ def probe_apply_git(root: Path, root_fd: int, *, timeout_seconds: float = 10.0) 
         return err("GIT_CONFLICT")
     if not git_dir.is_dir():
         return err("GIT_CONFLICT")
+    code, output, _problem = _run(root, ["git", "rev-parse", "--git-common-dir"], timeout_seconds)
+    if code != 0:
+        return err("GIT_CONFLICT")
+    common_dir = Path(output.decode("utf-8", errors="replace").strip())
+    if not common_dir.is_absolute():
+        common_dir = root / common_dir
+    try:
+        if common_dir.resolve() != git_dir.resolve():
+            return err("GIT_CONFLICT")
+    except OSError:
+        return err("GIT_CONFLICT")
+    code, output, _problem = _run(root, ["git", "rev-parse", "--show-superproject-working-tree"], timeout_seconds)
+    if code != 0 or output.strip():
+        return err("GIT_CONFLICT")
+    for key in (
+        "core.sparseCheckout",
+        "index.sparse",
+        "core.splitIndex",
+        "core.fsmonitor",
+    ):
+        code, output, _problem = _run(root, ["git", "config", "--local", "--bool", key], timeout_seconds)
+        if code == 0 and output.strip() == b"true":
+            return err("GIT_CONFLICT")
+    for pattern in (
+        r"^filter\..*\.(" + "cl" + "ean" + r"|smudge|process)$",
+        r"^diff\..*\.command$",
+        r"^merge\..*\.driver$",
+    ):
+        code, output, _problem = _run(root, ["git", "config", "--local", "--get-regexp", pattern], timeout_seconds)
+        if code == 0 and output.strip():
+            return err("GIT_CONFLICT")
     markers = tuple(name for name in _OPERATION_MARKERS if (git_dir / name).exists())
     if markers:
         return err("GIT_CONFLICT")
@@ -214,6 +245,12 @@ def probe_apply_git(root: Path, root_fd: int, *, timeout_seconds: float = 10.0) 
         statuses.append((status, path))
         if status[0] in {"R", "C"} and index < len(records):
             index += 1
+    try:
+        after_index = index_path.read_bytes()
+    except OSError:
+        return err("GIT_CONFLICT")
+    if ContentHash.of_bytes(after_index) != index_digest:
+        return err("GIT_CONFLICT")
     statuses.sort(key=lambda item: (item[1].value, item[0]))
     payload = {
         "head": head,
