@@ -24,9 +24,10 @@ from knot_base.runtime.transaction_fs import (
 )
 
 MAX_CONFIG_BYTES = 64 * 1024
-ALLOWED_TOP_LEVEL = {"schema_version", "vault", "network", "compiler"}
+ALLOWED_TOP_LEVEL = {"schema_version", "vault", "network", "compiler", "cache"}
 ALLOWED_VAULT_KEYS = {"root", "exclude", "include_obsidian"}
 ALLOWED_COMPILER_KEYS = {"inference"}
+ALLOWED_CACHE_KEYS = {"checkout", "scope_id"}
 ALLOWED_INFERENCE_KEYS = {
     "backend",
     "base_origin",
@@ -51,6 +52,8 @@ class Settings:
     exclude: tuple[VaultRelativePath, ...] = ()
     include_obsidian: bool = False
     compiler_inference: InferenceProfile | None = None
+    cache_checkout: Path | None = None
+    cache_scope_id: str | None = None
 
 
 def _validate_origin(backend: str, raw: str) -> bool:
@@ -190,6 +193,25 @@ def _parse(raw: bytes) -> Result[Settings]:
     inference = _parse_inference(compiler_value.get("inference"), allow_remote)
     if isinstance(inference, Err):
         return inference
+
+    cache_value = parsed.get("cache", {})
+    if not isinstance(cache_value, dict) or not _validate_table(cache_value, ALLOWED_CACHE_KEYS):
+        return err("INVALID_CONFIG")
+    cache_checkout: Path | None = None
+    cache_scope_id: str | None = None
+    if cache_value:
+        raw_checkout = cache_value.get("checkout")
+        raw_scope = cache_value.get("scope_id")
+        if not isinstance(raw_checkout, str) or not Path(raw_checkout).is_absolute():
+            return err("INVALID_CONFIG")
+        if (
+            not isinstance(raw_scope, str)
+            or len(raw_scope) != 64
+            or any(char not in "0123456789abcdef" for char in raw_scope)
+        ):
+            return err("INVALID_CONFIG")
+        cache_checkout = Path(raw_checkout)
+        cache_scope_id = raw_scope
     return Ok(
         Settings(
             schema_version=1,
@@ -198,6 +220,8 @@ def _parse(raw: bytes) -> Result[Settings]:
             exclude=tuple(sorted(exclude)),
             include_obsidian=include_obsidian,
             compiler_inference=inference.value,
+            cache_checkout=cache_checkout,
+            cache_scope_id=cache_scope_id,
         )
     )
 
@@ -224,6 +248,8 @@ def load_settings(paths: XdgPaths, vault_override: Path | None) -> Result[Settin
                 exclude=settings.exclude,
                 include_obsidian=settings.include_obsidian,
                 compiler_inference=settings.compiler_inference,
+                cache_checkout=settings.cache_checkout,
+                cache_scope_id=settings.cache_scope_id,
             )
         )
     return parsed
@@ -236,6 +262,7 @@ def settings_to_public(settings: Settings) -> dict[str, Any]:
         "allow_remote": settings.allow_remote,
         "exclude_count": len(settings.exclude),
         "include_obsidian": settings.include_obsidian,
+        "cache_enabled": settings.cache_checkout is not None,
     }
 
 

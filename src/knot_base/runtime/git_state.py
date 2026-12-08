@@ -15,7 +15,8 @@ from pathlib import Path
 
 from knot_base.domain.git import GitApplyObservation, GitState
 from knot_base.domain.identity import ContentHash, VaultRelativePath
-from knot_base.domain.results import Result, err, ok
+from knot_base.domain.results import Err, Result, err, ok
+from knot_base.domain.sync import SyncObservation
 
 _HEAD = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _PROXY_KEYS = {
@@ -298,6 +299,147 @@ def git_toplevel(root: Path, *, timeout_seconds: float = 10.0) -> Result[Path | 
     if not decoded:
         return err("UNAVAILABLE")
     return ok(Path(decoded))
+
+
+def observe_sync(root: Path, *, timeout_seconds: float = 10.0) -> Result[SyncObservation]:
+    """Observe local convergence against ``refs/remotes/origin/main`` without mutation."""
+
+    if not isinstance(root, Path) or not root.is_absolute():
+        return err("INVALID_ARGUMENT")
+    try:
+        descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return err("UNSAFE_PATH")
+    try:
+        observation = probe_apply_git(root, descriptor, timeout_seconds=timeout_seconds)
+    finally:
+        os.close(descriptor)
+    if isinstance(observation, Err):
+        return ok(
+            SyncObservation(
+                relation="unknown",
+                ahead=0,
+                behind=0,
+                head=None,
+                tracking_ref=None,
+                dirty=True,
+                branch=None,
+                reason=observation.error.code,
+                complete=False,
+            )
+        )
+    base = observation.value
+    code, output, _problem = _run(root, ["git", "rev-parse", "--is-shallow-repository"], timeout_seconds)
+    if code != 0 or output.strip() != b"false":
+        return ok(
+            SyncObservation(
+                relation="unknown",
+                ahead=0,
+                behind=0,
+                head=base.head,
+                tracking_ref=None,
+                dirty=not base.is_pristine,
+                branch=base.branch,
+                reason="shallow_or_unreadable",
+                complete=False,
+            )
+        )
+    tracking = "refs/remotes/origin/main"
+    code, _output, _problem = _run(root, ["git", "rev-parse", "--verify", tracking], timeout_seconds)
+    if code != 0:
+        return ok(
+            SyncObservation(
+                relation="unknown",
+                ahead=0,
+                behind=0,
+                head=base.head,
+                tracking_ref=None,
+                dirty=not base.is_pristine,
+                branch=base.branch,
+                reason="no_tracking_ref",
+                complete=False,
+            )
+        )
+    before = _run(root, ["git", "rev-parse", "HEAD", tracking], timeout_seconds)
+    if before[0] != 0:
+        return ok(
+            SyncObservation(
+                relation="unknown",
+                ahead=0,
+                behind=0,
+                head=base.head,
+                tracking_ref=tracking,
+                dirty=not base.is_pristine,
+                branch=base.branch,
+                reason="refs_unreadable",
+                complete=False,
+            )
+        )
+    counts = _run(
+        root,
+        ["git", "rev-list", "--left-right", "--count", f"HEAD...{tracking}"],
+        timeout_seconds,
+    )
+    if counts[0] != 0:
+        return ok(
+            SyncObservation(
+                relation="unknown",
+                ahead=0,
+                behind=0,
+                head=base.head,
+                tracking_ref=tracking,
+                dirty=not base.is_pristine,
+                branch=base.branch,
+                reason="no_merge_base",
+                complete=False,
+            )
+        )
+    fields = counts[1].split()
+    if len(fields) != 2 or any(not field.isdigit() for field in fields):
+        return ok(
+            SyncObservation(
+                relation="unknown",
+                ahead=0,
+                behind=0,
+                head=base.head,
+                tracking_ref=tracking,
+                dirty=not base.is_pristine,
+                branch=base.branch,
+                reason="invalid_counts",
+                complete=False,
+            )
+        )
+    ahead, behind = int(fields[0]), int(fields[1])
+    if ahead == 0 and behind == 0:
+        relation = "equal"
+    elif ahead > 0 and behind == 0:
+        relation = "ahead"
+    elif behind > 0 and ahead == 0:
+        relation = "behind"
+    else:
+        relation = "diverged"
+    reason: str | None = None
+    after = _run(root, ["git", "rev-parse", "HEAD", tracking], timeout_seconds)
+    if after[:2] != before[:2]:
+        relation = "unknown"
+        complete = False
+        reason = "refs_changed"
+    else:
+        complete = not base.operation_markers
+        reason = base.operation_markers[0] if base.operation_markers else None
+    return ok(
+        SyncObservation(
+            relation=relation,  # type: ignore[arg-type]
+            ahead=ahead,
+            behind=behind,
+            head=base.head,
+            tracking_ref=tracking,
+            dirty=not base.is_pristine,
+            branch=base.branch,
+            reason=reason,
+            complete=complete,
+        )
+    )
 
 
 def probe_git(root: Path, *, timeout_seconds: float = 10.0, max_paths: int = 1000) -> Result[GitState]:

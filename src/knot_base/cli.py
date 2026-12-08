@@ -22,8 +22,10 @@ from knot_base.adapters.apply_journal import ApplyJournal
 from knot_base.adapters.change_applier import VaultChangeApplier
 from knot_base.adapters.derived_store import DerivedStoreReader
 from knot_base.adapters.knowledge_graph import InMemoryKnowledgeGraph
+from knot_base.adapters.portable_cache import GitCheckoutCacheStore
 from knot_base.adapters.review_state import JsonReviewStateStore
 from knot_base.adapters.terminal_review import TerminalReviewGateway
+from knot_base.application.cache_workflow import populate_protected_stats, referenced_keys
 from knot_base.application.compiler import CompilerService
 from knot_base.application.compiler_cache import CompilerCache
 from knot_base.application.compiler_draft import draft_note, load_compiler_draft
@@ -63,6 +65,7 @@ from knot_base.application.review_workflow import (
 from knot_base.application.source_import import import_source as run_import
 from knot_base.application.source_import import stage_source
 from knot_base.application.structure import StructureScanRequest, scan_structure
+from knot_base.application.sync_verify import build_verification
 from knot_base.bootstrap import (
     compare_evaluations,
     compose_compiler_cache,
@@ -526,6 +529,25 @@ def build_parser() -> argparse.ArgumentParser:
     recover_parser.add_argument("--json", action="store_true")
     recover_parser.add_argument("--verbose", action="store_true")
     recover_parser.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+    sync_parser = subparsers.add_parser("sync", help="read-only local Git convergence observation")
+    sync_sub = sync_parser.add_subparsers(dest="sync_command", metavar="SUBCOMMAND")
+    sync_verify = sync_sub.add_parser("verify", help="compare local main with the last observed origin/main")
+    sync_verify.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+    sync_verify.add_argument("--json", action="store_true")
+    sync_verify.add_argument("--verbose", action="store_true")
+
+    cache_parser = subparsers.add_parser("cache", help="inspect or populate the optional portable cache")
+    cache_sub = cache_parser.add_subparsers(dest="cache_command", metavar="SUBCOMMAND")
+    cache_status = cache_sub.add_parser("status", help="report cache configuration and object counts")
+    cache_populate = cache_sub.add_parser("populate", help="publish one protected-block artifact")
+    cache_gc = cache_sub.add_parser("gc", help="report unreferenced immutable objects without deleting")
+    for child in (cache_status, cache_populate, cache_gc):
+        child.add_argument("--vault", type=Path, default=None, metavar="ABSOLUTE_PATH")
+        child.add_argument("--json", action="store_true")
+        child.add_argument("--verbose", action="store_true")
+    cache_populate.add_argument("--note", required=True, metavar="NOTE_UUID")
+    cache_gc.add_argument("--dry-run", action="store_true")
+
     eval_parser = subparsers.add_parser("eval", help="run, report or compare offline evaluations")
     eval_sub = eval_parser.add_subparsers(dest="eval_command")
     eval_run = eval_sub.add_parser("run", help="run an admitted offline evaluation suite")
@@ -3932,6 +3954,175 @@ def _run_proposals(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
     parser.error("unknown proposals subcommand")
 
 
+def _run_sync(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    if args.sync_command is None:
+        parser.error("sync requires a subcommand")
+    command = "sync_verify"
+    clock = SystemClock()
+    request_id = SystemIdFactory().new()
+    configure_logging(sys.stderr, verbose=bool(args.verbose))
+    sink = DiagnosticSink(sys.stderr, clock, request_id)
+    resolved = _resolve_root(args)
+    if isinstance(resolved, Err):
+        return _finish_error(command, args, resolved.error, str(request_id), sink)
+    root, paths, settings = resolved.value
+    from knot_base.runtime.git_state import observe_sync
+
+    observed = observe_sync(root)
+    if isinstance(observed, Err):
+        return _finish_error(command, args, observed.error, str(request_id), sink)
+    status, code = _doctor_index_probe(root, paths, settings)
+    index_state = (
+        "ok"
+        if status == "ok"
+        else "missing"
+        if code == "INDEX_MISSING"
+        else "stale"
+        if code == "INDEX_STALE"
+        else (code or "unknown").lower()
+    )
+    pending = 0
+    state = _review_state(paths, root)
+    if isinstance(state, Ok):
+        heads = state.value.list_heads()
+        if isinstance(heads, Ok):
+            pending = sum(1 for item in heads.value if str(item.get("state")) not in {"APPLIED", "REJECTED"})
+    recovery = (root / ".kb-txn").exists()
+    verification = build_verification(
+        observed.value,
+        index_state=index_state,
+        pending_proposals=pending,
+        recovery_required=recovery,
+    )
+    payload = {
+        "schema_version": 1,
+        "ok": verification.ok,
+        "command": command,
+        "result": verification.payload(),
+        "error": None,
+    }
+    if args.json:
+        _print_json(payload)
+    else:
+        print(f"relation: {verification.relation}")
+        print(f"ahead: {verification.ahead}")
+        print(f"behind: {verification.behind}")
+        print(f"clean: {verification.clean}")
+        print(f"index: {verification.index_state}")
+        print(f"pending_proposals: {verification.pending_proposals}")
+        print(f"recovery_required: {verification.recovery_required}")
+        print("OK" if verification.ok else "NOT ALIGNED")
+    return 0 if verification.ok else 1
+
+
+def _cache_view(root: Path, settings: Settings) -> Result[RetrievalSnapshot]:
+    session = compose_knowledge_reader(root)
+    opened = session.open()
+    if isinstance(opened, Err):
+        return opened
+    try:
+        rules = _knowledge_rules(settings)
+        scanned = session.scan(rules)
+        if isinstance(scanned, Err):
+            return scanned
+        snapshot = load_knowledge_snapshot(
+            scanned.value, session, compose_parser(), session=session, rules=rules, retrieval=True
+        )
+        if isinstance(snapshot, Err):
+            return snapshot
+        view = build_retrieval_snapshot(snapshot.value)
+        if isinstance(view, Err):
+            return view
+        checked = session.validate_root()
+        if isinstance(checked, Err):
+            return checked
+        return view
+    finally:
+        session.close()
+
+
+def _run_cache(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    if args.cache_command is None:
+        parser.error("cache requires a subcommand")
+    command = f"cache_{args.cache_command}"
+    clock = SystemClock()
+    request_id = SystemIdFactory().new()
+    verbose = bool(args.verbose)
+    configure_logging(sys.stderr, verbose=verbose)
+    sink = DiagnosticSink(sys.stderr, clock, request_id)
+    if args.cache_command == "status":
+        discovered = discover(os.environ, Path.home())
+        if isinstance(discovered, Err):
+            return _finish_error(command, args, discovered.error, str(request_id), sink)
+        loaded = load_settings(discovered.value, args.vault)
+        if isinstance(loaded, Err):
+            return _finish_error(command, args, loaded.error, str(request_id), sink)
+        settings = loaded.value
+        if settings.cache_checkout is None:
+            return _review_success(
+                command,
+                args,
+                {"state": "disabled", "objects": 0, "complete": True, "artifact": None},
+                ["cache: disabled"],
+            )
+        root = settings.vault_root
+        if root is None:
+            return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+        store = GitCheckoutCacheStore(settings.cache_checkout, root, discovered.value)
+        validated = store.validate()
+        if isinstance(validated, Err):
+            return _finish_error(command, args, validated.error, str(request_id), sink)
+        status = store.status()
+        if isinstance(status, Err):
+            return _finish_error(command, args, status.error, str(request_id), sink)
+        return _review_success(command, args, dict(status.value), [f"cache: {status.value['state']}"])
+    resolved = _resolve_root(args)
+    if isinstance(resolved, Err):
+        return _finish_error(command, args, resolved.error, str(request_id), sink)
+    root, paths, settings = resolved.value
+    if settings.cache_checkout is None or settings.cache_scope_id is None:
+        return _finish_error(command, args, Error("UNAVAILABLE"), str(request_id), sink)
+    if args.cache_command == "gc" and not args.dry_run:
+        return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+    view = _cache_view(root, settings)
+    if isinstance(view, Err):
+        return _finish_error(command, args, view.error, str(request_id), sink)
+    store = GitCheckoutCacheStore(settings.cache_checkout, root, paths)
+    validated = store.validate()
+    if isinstance(validated, Err):
+        return _finish_error(command, args, validated.error, str(request_id), sink)
+    if args.cache_command == "populate":
+        try:
+            note_id = NoteId.parse(args.note.lower())
+        except (ValueError, AttributeError):
+            return _finish_error(command, args, Error("INVALID_ARGUMENT"), str(request_id), sink)
+        stored = populate_protected_stats(
+            store,
+            view.value,
+            note_id,
+            scope_id=settings.cache_scope_id,
+            include_obsidian=settings.include_obsidian,
+        )
+        if isinstance(stored, Err):
+            return _finish_error(command, args, stored.error, str(request_id), sink)
+        return _review_success(
+            command,
+            args,
+            {"key": stored.value[0], "payload_sha256": stored.value[1]},
+            [f"cache key: {stored.value[0]}"],
+        )
+    report = store.gc_dry_run(
+        referenced_keys(
+            view.value,
+            scope_id=settings.cache_scope_id,
+            include_obsidian=settings.include_obsidian,
+        )
+    )
+    if isinstance(report, Err):
+        return _finish_error(command, args, report.error, str(request_id), sink)
+    return _review_success(command, args, dict(report.value), ["cache gc: dry run only"])
+
+
 def _eval_error(code: str) -> int:
     print(f"ERROR [{code}] evaluation request failed", file=sys.stderr)
     return 1
@@ -4082,6 +4273,10 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         return _run_proposals_apply(args)
     if args.command == "recover":
         return _run_recover(args)
+    if args.command == "sync":
+        return _run_sync(args, parser)
+    if args.command == "cache":
+        return _run_cache(args, parser)
     if args.command == "eval":
         return _run_eval(args, parser)
     parser.error(f"unknown command: {args.command}")

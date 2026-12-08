@@ -18,7 +18,7 @@ from pathlib import Path
 
 from knot_base.domain.identity import CacheKey
 from knot_base.domain.limits import MAX_CACHE_KEYS, MAX_MANIFEST_JSON_BYTES, MAX_SOURCE_BYTES
-from knot_base.domain.results import Ok, Result, err, ok
+from knot_base.domain.results import Err, Ok, Result, err, ok
 
 _KEY = re.compile(r"^[a-z0-9][a-z0-9/_-]{0,255}$")
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -180,6 +180,94 @@ class DerivedStore:
         if len(encoded) > max_bytes:
             return err("INVALID_ARGUMENT")
         return self._atomic_write(parts, encoded, max_bytes)
+
+    def publish_immutable_pair(
+        self,
+        key: CacheKey,
+        manifest: bytes,
+        payload: bytes,
+        *,
+        max_manifest_bytes: int,
+        max_payload_bytes: int,
+    ) -> Result[str]:
+        """Publish ``manifest.json`` + ``payload.json`` as one no-replace directory.
+
+        The caller owns the schema. This method only provides a same-filesystem staged
+        directory, fsync barriers and the Linux ``renameat2`` no-replace primitive. It
+        never falls back to ``os.replace``.
+        """
+
+        from knot_base.runtime.transaction_fs import fsync_directory, rename_noreplace
+
+        parts = _validate_key(key)
+        if parts is None or not 1 <= len(manifest) <= max_manifest_bytes or not 0 <= len(payload) <= max_payload_bytes:
+            return err("INVALID_ARGUMENT")
+        root_fd = None
+        parent_fd = None
+        staging_fd = None
+        staging_name = f".staging-{os.getpid()}-{next(_COUNTER)}"
+        try:
+            root_fd = self._open_root()
+            parent_fd, problem = self._descend(root_fd, parts[:-1], create=True)
+            if problem is not None:
+                return err(problem)
+            try:
+                os.mkdir(staging_name, 0o700, dir_fd=parent_fd)
+            except OSError:
+                return err("IO_FAILURE")
+            try:
+                staging_fd = os.open(staging_name, _DIR_FLAGS, dir_fd=parent_fd)
+            except OSError:
+                return err("UNSAFE_PATH")
+            for name, content in (("manifest.json", manifest), ("payload.json", payload)):
+                descriptor = None
+                try:
+                    descriptor = os.open(
+                        name,
+                        os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                        0o600,
+                        dir_fd=staging_fd,
+                    )
+                    written = 0
+                    while written < len(content):
+                        written += os.write(descriptor, content[written:])
+                    os.fsync(descriptor)
+                except OSError:
+                    return err("IO_FAILURE")
+                finally:
+                    _close(descriptor)
+            assert staging_fd is not None
+            if isinstance(fsync_directory(staging_fd), Err):
+                return err("IO_FAILURE")
+            _close(staging_fd)
+            staging_fd = None
+            assert parent_fd is not None
+            renamed = rename_noreplace(parent_fd, staging_name, parent_fd, parts[-1])
+            if isinstance(renamed, Err):
+                if renamed.error.code == "DESTINATION_CONFLICT":
+                    return ok("exists")
+                return Err(renamed.error)
+            staging_name = ""
+            assert parent_fd is not None
+            if isinstance(fsync_directory(parent_fd), Err):
+                return err("IO_FAILURE")
+            return ok("published")
+        except OSError:
+            return err("IO_FAILURE")
+        finally:
+            _close(staging_fd)
+            if staging_name and parent_fd is not None:
+                with contextlib.suppress(OSError):
+                    child = os.open(staging_name, _DIR_FLAGS, dir_fd=parent_fd)
+                    try:
+                        for name in ("manifest.json", "payload.json"):
+                            with contextlib.suppress(OSError):
+                                os.unlink(name, dir_fd=child)
+                    finally:
+                        os.close(child)
+                    os.rmdir(staging_name, dir_fd=parent_fd)
+            _close(parent_fd)
+            _close(root_fd)
 
     def _atomic_write(self, parts: tuple[str, ...], content: bytes, max_bytes: int) -> Result[None]:
         if len(content) > max_bytes:
