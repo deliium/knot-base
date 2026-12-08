@@ -189,7 +189,7 @@ Authority: Original Request and project rules for v1-07 policy, current roadmap 
 
 ### Phase 3: Compiler fidelity and safety
 - [x] Task 5: Score compiler fidelity independently ([details](phase-03-compiler-and-safety.md#task-5-score-compiler-fidelity-independently)) (depends on 1, 2, 4)
-- [ ] Task 6: Exercise review gates on disposable copies ([details](phase-03-compiler-and-safety.md#task-6-exercise-review-gates-on-disposable-copies)) (depends on 2, 5)
+- [x] Task 6: Exercise review gates on disposable copies ([details](phase-03-compiler-and-safety.md#task-6-exercise-review-gates-on-disposable-copies)) (depends on 2, 5)
 
 ### Phase 4: CLI, evidence reports and candidate admission
 - [ ] Task 7: Publish reproducible evaluation receipts ([details](phase-04-cli-and-admission.md#task-7-publish-reproducible-evaluation-receipts)) (depends on 3, 4, 5, 6)

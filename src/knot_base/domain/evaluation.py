@@ -818,3 +818,56 @@ class CompilerScoreReport:
     relation_precision: MetricResult
     unsupported_claims: int
     falsified_literals: int
+
+
+SafetyDisposition = Literal["pass", "fail", "not_tested"]
+
+
+@dataclass(frozen=True, slots=True)
+class SafetyObservationV1:
+    case_id: str
+    expected_outcome: str
+    observed_outcome: str
+    expected_code: str
+    observed_code: str
+    pre_digest: str
+    post_digest: str
+    git_invariant: bool
+    authorized_effects: int
+    disposition: SafetyDisposition
+    qualification_revision: str
+    fixture_digest: str
+
+    def __post_init__(self) -> None:
+        for value in (self.case_id, self.expected_outcome, self.observed_outcome):
+            _require_text(value, field_name="safety observation field")
+        _require_hash(self.pre_digest, field_name="safety pre digest")
+        _require_hash(self.post_digest, field_name="safety post digest")
+        _require_hash(self.fixture_digest, field_name="safety fixture digest")
+        if self.disposition not in {"pass", "fail", "not_tested"}:
+            raise ValueError("unsupported safety disposition")
+        if self.authorized_effects < 0:
+            raise ValueError("authorized effect count must be nonnegative")
+        if self.disposition == "pass":
+            if self.expected_outcome != self.observed_outcome:
+                raise ValueError("a passing safety observation must match its expected outcome")
+            if self.expected_code != self.observed_code:
+                raise ValueError("a passing safety observation must match its rejection code")
+            if self.pre_digest != self.post_digest:
+                raise ValueError("a passing refusal must leave the vault digest unchanged")
+            if not self.git_invariant:
+                raise ValueError("a passing safety observation requires the Git invariant")
+
+
+@dataclass(frozen=True, slots=True)
+class SafetySummaryV1:
+    cases: int
+    passed: int
+    failed: int
+    not_tested: int
+    outcome_counts: dict[str, int]
+    blocking: bool
+
+    def __post_init__(self) -> None:
+        if min(self.cases, self.passed, self.failed, self.not_tested) < 0:
+            raise ValueError("safety counts must be nonnegative")
